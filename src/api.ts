@@ -15,7 +15,7 @@ export const api={async login(email:string,password:string){const x=await req<{a
 
 // --- billing ------------------------------------------------------------------------------------
 export type Page<T>={count:number;results:T[]}
-export interface Plan{id:string;code:string;name:string;description:string;priceCents:number;currency:string;durationDays:number;dailyAllowanceMinutes:number;maxDevices:number;proxyTypes:ProxyType[];isActive:boolean;isPopular:boolean;sortOrder:number}
+export interface Plan{id:string;code:string;name:string;description:string;priceCents:number;currency:string;durationDays:number;dailyAllowanceMinutes:number;maxDevices:number;proxyTypes:ProxyType[];residentialDataMb:number|null;extraFeatures:string[];isActive:boolean;isPopular:boolean;sortOrder:number}
 export interface TopUpPackage{id:string;code:string;name:string;minutes:number;priceCents:number;currency:string;isActive:boolean;sortOrder:number}
 export interface SubscriptionRow{id:string;userId:number;userEmail:string;planCode:string;planName:string;status:'PENDING'|'ACTIVE'|'REJECTED'|'CANCELLED';priceCents:number;currency:string;durationDays:number;dailyAllowanceMinutes:number;maxDevices:number;proxyTypes?:string[];requestedAt:string;decidedAt:string|null;startsAt:string|null;expiresAt:string|null;paymentReference:string;adminNote:string}
 export interface TopUpRow{id:string;userId:number;userEmail:string;packageCode:string;packageName:string;status:'PENDING'|'CREDITED'|'REJECTED'|'CANCELLED';minutes:number;priceCents:number;currency:string;requestedAt:string;decidedAt:string|null;paymentReference:string;adminNote:string}
