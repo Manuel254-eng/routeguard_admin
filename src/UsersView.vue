@@ -44,6 +44,13 @@ async function toggleActive(){
 }
 const grant=reactive({open:false,planCode:''})
 async function openGrant(){await loadPlans();Object.assign(grant,{open:true,planCode:user.value?.status.subscription?.planCode??plans.value[0]?.code??''})}
+async function deviceAction(kind:'reset'|'remove',deviceId?:number){
+  const u=user.value;if(!u)return
+  const what=kind==='reset'?`all ${u.devices.length} device(s)`:(u.devices.find(d=>d.id===deviceId)?.label??'this device')
+  if(!confirm(`Remove ${what} from ${u.email}? Those browsers are signed out of RouteGuard; the next browsers to sign in take the free places.`))return
+  busy.value=true;error.value=''
+  try{if(kind==='reset')await usersApi.resetDevices(u.id);else await usersApi.removeDevice(u.id,deviceId!);const id=u.id;user.value=null;await loadUser(id);notice.value=kind==='reset'?'Devices reset.':'Device removed.'}catch(e){fail(e)}finally{busy.value=false}
+}
 async function changeTimeZone(){
   const u=user.value;if(!u)return
   const zone=prompt(`Time zone for ${u.email} — their daily hours reset at midnight here.\nUse an IANA name, e.g. Africa/Nairobi, Africa/Lagos, Europe/London.`,u.timeZone)
@@ -139,6 +146,14 @@ defineExpose({reload})
           <p class="privacy"><Info :size="13"/>Only site names are recorded — secure (HTTPS) connections hide individual pages and content. “Time online” counts each minute with any traffic once. A site’s time counts the minutes in which data moved to that site — one page loads several sites at once (fonts, ads, video servers), so site times add up to more than the time online. Records are kept {{activity.retentionDays}} days, and each view of this page is logged in Audit activity.</p>
         </div>
       </section>
+      <section v-if="user.role!=='admin'" class="panel table-panel">
+        <div class="panel-head"><p><strong>Devices</strong><small>{{user.devices.length}} of {{user.deviceSlots}} allowed by the plan · the first to sign in keep their place; others are refused</small></p><button v-if="user.devices.length" :disabled="busy" @click="deviceAction('reset')">Reset devices</button></div>
+        <div class="table-wrap"><table class="compact"><thead><tr><th>Browser</th><th>Signed in</th><th>Last used</th><th></th></tr></thead><tbody>
+          <tr v-for="d in user.devices" :key="d.id"><td><b>{{d.label}}</b><em v-if="d.primary" class="customer" style="margin-left:6px">PRIMARY</em><em v-if="!d.allowed" class="test" style="margin-left:6px">OVER LIMIT</em></td><td>{{dateTime(d.registeredAt)}}</td><td>{{ago(d.lastUsedAt)}}</td><td><div class="row-actions"><button class="row-action danger" :disabled="busy" @click="deviceAction('remove',d.id)">Remove</button></div></td></tr>
+          <tr v-if="!user.devices.length"><td colspan="4" class="empty">No browsers registered yet.</td></tr>
+        </tbody></table></div>
+      </section>
+
       <section class="panel table-panel">
         <div class="panel-head"><p><strong>Extra time ledger</strong><small>Hours bought, granted and adjusted (minute-by-minute usage in Books → Time ledger)</small></p><button @click="router.push({path:'/books',query:{tab:'time',user:String(user.id)}})">Full ledger</button></div>
         <div class="table-wrap"><table class="compact"><thead><tr><th>When</th><th>What</th><th>Change</th><th>Balance after</th><th>By</th></tr></thead><tbody>
