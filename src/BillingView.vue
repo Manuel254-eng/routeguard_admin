@@ -2,11 +2,11 @@
 import {computed,onMounted,reactive,ref,watch} from 'vue'
 import {useRoute,useRouter} from 'vue-router'
 import {AlertTriangle,BadgeCheck,Ban,Clock,CreditCard,Hourglass,LoaderCircle,Package,Pencil,Plus,RefreshCw,Trash2,Undo2,UserRound,X} from 'lucide-vue-next'
-import {ApiError,billingApi,ledgerApi,type CustomerBilling,type Decision,type PaymentRow,type Plan,type SubscriptionRow,type TopUpPackage,type TopUpRow} from './api'
+import {ApiError,billingApi,ledgerApi,type CustomerBilling,type Decision,type Gateway,type PaymentRow,type PaymentSettings,type Plan,type SubscriptionRow,type TopUpPackage,type TopUpRow} from './api'
 
 const emit=defineEmits<{unauthorized:[]}>()
-type Tab='queue'|'subscriptions'|'topups'|'payments'|'catalogue'
-const tabs:Array<{id:Tab;label:string}>=[{id:'queue',label:'Activation queue'},{id:'subscriptions',label:'Subscriptions'},{id:'topups',label:'Top-ups'},{id:'payments',label:'Payments'},{id:'catalogue',label:'Plans & packages'}]
+type Tab='queue'|'subscriptions'|'topups'|'payments'|'catalogue'|'providers'
+const tabs:Array<{id:Tab;label:string}>=[{id:'queue',label:'Activation queue'},{id:'subscriptions',label:'Subscriptions'},{id:'topups',label:'Top-ups'},{id:'payments',label:'Payments'},{id:'catalogue',label:'Plans & packages'},{id:'providers',label:'Payment providers'}]
 const route=useRoute(),router=useRouter()
 const tab=computed<Tab>(()=>tabs.some(t=>t.id===route.query.tab)?route.query.tab as Tab:'queue')
 const setTab=(id:Tab)=>void router.replace({query:{...route.query,tab:id,status:undefined,page:undefined}})
@@ -42,11 +42,25 @@ async function loadTab(){
   else if(tab.value==='topups'){const r=await billingApi.topups({status:s,page:p});topups.value=r.results;listCount.value=r.count}
   else if(tab.value==='payments'){const r=await billingApi.payments(s==='review'?{needs_review:true,page:p}:{status:s,page:p});payments.value=r.results;listCount.value=r.count}
   else if(tab.value==='catalogue'){const [a,b]=await Promise.all([billingApi.plans(),billingApi.packages()]);plans.value=a.results;packages.value=b.results}
+  else if(tab.value==='providers'){providers.value=await billingApi.paymentSettings();Object.assign(providerForm,{mpesaGateway:providers.value.mpesaGateway,cardGateway:providers.value.cardGateway})}
 }
 async function reload(){loading.value=true;error.value='';try{await Promise.all([loadSummary(),loadTab()])}catch(e){fail(e)}finally{loading.value=false}}
 watch(()=>[tab.value,statusFilter.value,page.value],()=>{loading.value=true;loadTab().catch(fail).finally(()=>loading.value=false)})
 onMounted(reload)
 defineExpose({reload})
+
+// --- payment providers ---
+const providers=ref<PaymentSettings|null>(null),providerForm=reactive<{mpesaGateway:Gateway;cardGateway:Gateway}>({mpesaGateway:'paystack',cardGateway:'paystack'})
+const gatewayIds:Gateway[]=['paystack','intasend']
+const gatewayName=(g:string)=>g==='intasend'?'IntaSend':'Paystack'
+const providerMethods:Array<{key:'mpesaGateway'|'cardGateway';label:string;hint:string}>=[{key:'mpesaGateway',label:'M-Pesa',hint:'Who sends the M-Pesa prompt to the customer\'s phone.'},{key:'cardGateway',label:'Card',hint:'Whose secure card page the customer pays on.'}]
+const providersChanged=computed(()=>!!providers.value&&(providerForm.mpesaGateway!==providers.value.mpesaGateway||providerForm.cardGateway!==providers.value.cardGateway))
+const apiOrigin=computed(()=>{try{return new URL(import.meta.env.VITE_API_BASE_URL||'http://127.0.0.1:8000').origin}catch{return location.origin}})
+async function saveProviders(){
+  busy.value='providers';error.value=''
+  try{providers.value=await billingApi.savePaymentSettings({...providerForm});notice.value=`Saved. New M-Pesa payments use ${gatewayName(providers.value.mpesaGateway)}, new card payments use ${gatewayName(providers.value.cardGateway)}.`}
+  catch(e){fail(e)}finally{busy.value=null}
+}
 
 // --- formatting ---
 const money=(minor:number,currency:string)=>{try{return new Intl.NumberFormat('en',{style:'currency',currency}).format(minor/100)}catch{return `${currency} ${(minor/100).toFixed(2)}`}}
@@ -143,7 +157,7 @@ async function remove(kind:'plan'|'package',item:Plan|TopUpPackage){
   <section class="metrics">
     <article><span><Hourglass/></span><p>Awaiting activation<strong>{{counts.pendingSubs+counts.pendingTopups}}</strong><small>{{counts.pendingSubs}} plans · {{counts.pendingTopups}} top-ups</small></p></article>
     <article><span><BadgeCheck/></span><p>Active subscriptions<strong>{{counts.activeSubs}}</strong><small>including scheduled renewals</small></p></article>
-    <article><span><CreditCard/></span><p>Successful payments<strong>{{counts.paid}}</strong><small>via Paystack</small></p></article>
+    <article><span><CreditCard/></span><p>Successful payments<strong>{{counts.paid}}</strong><small>paid online</small></p></article>
     <article :class="{warn:counts.review}"><span><AlertTriangle/></span><p>Needs review<strong>{{counts.review}}</strong><small>paid but not applied</small></p></article>
   </section>
 
@@ -154,7 +168,7 @@ async function remove(kind:'plan'|'package',item:Plan|TopUpPackage){
 
   <!-- Activation queue -->
   <template v-if="tab==='queue'">
-    <p class="hint">Paystack payments activate automatically. Requests here were not paid online (or the payment failed) — activate them once you have confirmed payment another way.</p>
+    <p class="hint">Online payments activate automatically. Requests here were not paid online (or the payment failed) — activate them once you have confirmed payment another way.</p>
     <section class="panel table-panel">
       <div class="panel-head"><p><strong>Subscription requests</strong><small>{{counts.pendingSubs}} waiting</small></p></div>
       <div class="table-wrap"><table><thead><tr><th>Customer</th><th>Plan</th><th>Price</th><th>Requested</th><th></th></tr></thead><tbody>
@@ -172,6 +186,26 @@ async function remove(kind:'plan'|'package',item:Plan|TopUpPackage){
   </template>
 
   <!-- Lists -->
+  <!-- Payment providers -->
+  <template v-else-if="tab==='providers'">
+    <p class="hint">Choose who charges each payment method. The change applies to payments started from now on; payments already in progress finish with the provider they started with.</p>
+    <section v-if="providers" class="panel providers">
+      <div v-for="m in providerMethods" :key="m.key" class="provider-row">
+        <p><strong>{{m.label}}</strong><small>{{m.hint}}</small></p>
+        <div class="seg">
+          <button v-for="g in gatewayIds" :key="g" type="button" :class="{active:providerForm[m.key]===g}" :disabled="!providers.gateways[g].configured&&providers[m.key]!==g" :title="providers.gateways[g].configured?'':'Not set up on the server yet'" @click="providerForm[m.key]=g">{{providers.gateways[g].name}}</button>
+        </div>
+      </div>
+      <footer class="editor-actions"><small v-if="providers.updatedBy">Last changed by {{providers.updatedBy}} · {{dateTime(providers.updatedAt)}}</small><button class="primary" :disabled="!providersChanged||busy==='providers'" @click="saveProviders"><LoaderCircle v-if="busy==='providers'" class="spin" :size="15"/>Save</button></footer>
+    </section>
+    <section v-if="providers" class="panel table-panel">
+      <div class="panel-head"><p><strong>Provider setup</strong><small>Keys live in the server's environment; the webhook address goes in each provider's dashboard.</small></p></div>
+      <div class="table-wrap"><table><thead><tr><th>Provider</th><th>Status</th><th>Mode</th><th>Webhook address</th></tr></thead><tbody>
+        <tr v-for="g in gatewayIds" :key="g"><td><b>{{providers.gateways[g].name}}</b></td><td><em :class="providers.gateways[g].configured?'active':'disabled'">{{providers.gateways[g].configured?'READY':'NOT SET UP'}}</em><small v-if="!providers.gateways[g].configured">{{g==='intasend'?'Set INTASEND_API_TOKEN, INTASEND_PUBLISHABLE_KEY and INTASEND_WEBHOOK_CHALLENGE':'Set PAYSTACK_SECRET_KEY'}}</small></td><td>{{providers.gateways[g].testMode?'Test':'Live'}}</td><td><code>{{apiOrigin}}{{providers.gateways[g].webhookPath}}</code></td></tr>
+      </tbody></table></div>
+    </section>
+  </template>
+
   <section v-else-if="tab!=='catalogue'" class="panel table-panel">
     <div class="tools"><div class="chips"><button v-for="[value,label] in filters[tab]" :key="value" :class="{active:statusFilter===value}" @click="setFilter(value)">{{label}}</button></div><small>{{listCount}} records</small></div>
     <div class="table-wrap">
@@ -184,7 +218,7 @@ async function remove(kind:'plan'|'package',item:Plan|TopUpPackage){
         <tr v-if="!topups.length"><td colspan="7" class="empty">No top-ups match.</td></tr>
       </tbody></table>
       <table v-else><thead><tr><th>Reference</th><th>Customer</th><th>For</th><th>Method</th><th>Charged</th><th>Status</th><th>Created</th><th></th></tr></thead><tbody>
-        <tr v-for="p in payments" :key="p.id" :class="{review:p.needsReview}"><td><code>{{p.reference}}</code><small v-if="p.needsReview" class="flag"><AlertTriangle :size="11"/>Paid, but the request was no longer open — refund or credit manually</small></td><td><button class="link" @click="openCustomer(p.userId,p.userEmail)">{{p.userEmail}}</button></td><td>{{paymentFor(p)}}<small>{{money(p.priceCents,p.priceCurrency)}}</small></td><td>{{p.method==='mpesa'?'M-Pesa':'Card'}}<small v-if="p.phoneNumber">{{p.phoneNumber}}</small></td><td><b>{{money(p.amountMinor,p.currency)}}</b><small v-if="p.currency!==p.priceCurrency">rate {{Number(p.fxRate).toFixed(2)}}</small><small v-if="p.feeMinor!=null">fee {{money(p.feeMinor,p.currency)}}</small><small v-if="p.partnerCode">{{p.partnerCode}} {{money(p.partnerShareMinor,p.currency)}}{{p.splitApplied?' (split)':''}}</small></td><td><em :class="p.status.toLowerCase()">{{p.status}}</em><small v-if="p.refundedMinor" class="flag">refunded {{money(p.refundedMinor,p.currency)}}</small></td><td>{{dateTime(p.createdAt)}}<small v-if="p.paidAt">paid {{dateTime(p.paidAt)}}</small></td><td><div class="row-actions"><button class="row-action" @click="router.push({path:'/books',query:{tab:'journal',source:`payment:${p.id}`}})">Books</button><button v-if="p.status==='SUCCESS'&&p.refundedMinor<p.amountMinor" class="row-action danger" @click="openRefund(p)"><Undo2 :size="12"/>Refund</button></div></td></tr>
+        <tr v-for="p in payments" :key="p.id" :class="{review:p.needsReview}"><td><code>{{p.reference}}</code><small v-if="p.needsReview" class="flag"><AlertTriangle :size="11"/>Paid, but the request was no longer open — refund or credit manually</small></td><td><button class="link" @click="openCustomer(p.userId,p.userEmail)">{{p.userEmail}}</button></td><td>{{paymentFor(p)}}<small>{{money(p.priceCents,p.priceCurrency)}}</small></td><td>{{p.method==='mpesa'?'M-Pesa':'Card'}}<small>{{gatewayName(p.gateway)}}</small><small v-if="p.phoneNumber">{{p.phoneNumber}}</small></td><td><b>{{money(p.amountMinor,p.currency)}}</b><small v-if="p.currency!==p.priceCurrency">rate {{Number(p.fxRate).toFixed(2)}}</small><small v-if="p.feeMinor!=null">fee {{money(p.feeMinor,p.currency)}}</small><small v-if="p.partnerCode">{{p.partnerCode}} {{money(p.partnerShareMinor,p.currency)}}{{p.splitApplied?' (split)':''}}</small></td><td><em :class="p.status.toLowerCase()">{{p.status}}</em><small v-if="p.refundedMinor" class="flag">refunded {{money(p.refundedMinor,p.currency)}}</small></td><td>{{dateTime(p.createdAt)}}<small v-if="p.paidAt">paid {{dateTime(p.paidAt)}}</small></td><td><div class="row-actions"><button class="row-action" @click="router.push({path:'/books',query:{tab:'journal',source:`payment:${p.id}`}})">Books</button><button v-if="p.status==='SUCCESS'&&p.refundedMinor<p.amountMinor" class="row-action danger" @click="openRefund(p)"><Undo2 :size="12"/>Refund</button></div></td></tr>
         <tr v-if="!payments.length"><td colspan="8" class="empty">No payments match.</td></tr>
       </tbody></table>
     </div>

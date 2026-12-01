@@ -16,10 +16,13 @@ export interface Plan{id:string;code:string;name:string;description:string;price
 export interface TopUpPackage{id:string;code:string;name:string;minutes:number;priceCents:number;currency:string;isActive:boolean;sortOrder:number}
 export interface SubscriptionRow{id:string;userId:number;userEmail:string;planCode:string;planName:string;status:'PENDING'|'ACTIVE'|'REJECTED'|'CANCELLED';priceCents:number;currency:string;durationDays:number;dailyAllowanceMinutes:number;maxDevices:number;requestedAt:string;decidedAt:string|null;startsAt:string|null;expiresAt:string|null;paymentReference:string;adminNote:string}
 export interface TopUpRow{id:string;userId:number;userEmail:string;packageCode:string;packageName:string;status:'PENDING'|'CREDITED'|'REJECTED'|'CANCELLED';minutes:number;priceCents:number;currency:string;requestedAt:string;decidedAt:string|null;paymentReference:string;adminNote:string}
-export interface PaymentRow{id:string;reference:string;userId:number;userEmail:string;method:string;status:string;amountMinor:number;currency:string;priceCents:number;priceCurrency:string;fxRate:string;phoneNumber:string;needsReview:boolean;subscriptionId:string|null;topupId:string|null;createdAt:string;paidAt:string|null;partnerCode:string|null;partnerShareMinor:number;splitApplied:boolean;feeMinor:number|null;refundedMinor:number}
+export interface PaymentRow{id:string;reference:string;userId:number;userEmail:string;gateway:Gateway;method:string;status:string;amountMinor:number;currency:string;priceCents:number;priceCurrency:string;fxRate:string;phoneNumber:string;needsReview:boolean;subscriptionId:string|null;topupId:string|null;createdAt:string;paidAt:string|null;partnerCode:string|null;partnerShareMinor:number;splitApplied:boolean;feeMinor:number|null;refundedMinor:number}
 interface SubSummary{id:string;planCode:string;planName:string;startsAt:string;expiresAt:string;dailyAllowanceSeconds:number;maxDevices:number}
 export interface CustomerBilling{status:{subscription:SubSummary|null;upcomingSubscription:SubSummary|null;today:{allowanceSeconds:number;usedSeconds:number;remainingSeconds:number};purchasedSeconds:number;totalRemainingSeconds:number;canConnect:boolean;reason:string|null;nextResetAt:string;pending:Array<{kind:string;id:string;code:string;name:string;priceCents:number;currency:string;requestedAt:string}>};dailyUsage:Array<{date:string;allowanceSecondsUsed:number;purchasedSecondsUsed:number}>}
 export type Decision={paymentReference?:string;note?:string}
+export type Gateway='paystack'|'intasend'
+export interface GatewayStatus{name:string;configured:boolean;testMode:boolean;webhookPath:string}
+export interface PaymentSettings{mpesaGateway:Gateway;cardGateway:Gateway;gateways:Record<Gateway,GatewayStatus>;updatedAt:string;updatedBy:string|null}
 const qs=(params:Record<string,string|number|boolean|undefined>)=>{const q=new URLSearchParams();for(const [k,v] of Object.entries(params))if(v!==undefined&&v!=='')q.set(k,String(v));const s=q.toString();return s?`?${s}`:''}
 const post=<T>(path:string,body:unknown={})=>req<T>(path,{method:'POST',body:JSON.stringify(body)})
 export const billingApi={
@@ -36,6 +39,8 @@ export const billingApi={
   deletePackage:(id:string)=>req<null>(`/admin/billing/packages/${id}/`,{method:'DELETE'}),
   customer:(userId:number)=>req<CustomerBilling>(`/admin/billing/users/${userId}/`),
   adjustTime:(userId:number,minutes:number,note:string)=>post<CustomerBilling['status']>(`/admin/billing/users/${userId}/`,{minutes,note}),
+  paymentSettings:()=>req<PaymentSettings>('/admin/billing/payment-settings/'),
+  savePaymentSettings:(body:{mpesaGateway?:Gateway;cardGateway?:Gateway})=>req<PaymentSettings>('/admin/billing/payment-settings/',{method:'PUT',body:JSON.stringify(body)}),
 }
 
 // --- users & activity ---------------------------------------------------------------------------
@@ -77,7 +82,7 @@ export const ledgerApi={
   manual:(body:{memo:string;currency?:string;date?:string;reference?:string;lines:Array<{account:string;debitMinor:number;creditMinor:number;partnerCode?:string;memo?:string}>})=>post<LedgerEntry>('/admin/ledger/entries/',body),
   reverse:(id:number,memo='')=>post<LedgerEntry>(`/admin/ledger/entries/${id}/reverse/`,{memo}),
   payout:(body:{partnerCode:string;amountMinor:number;currency?:string;reference?:string;note?:string})=>post<LedgerEntry>('/admin/ledger/payouts/',body),
-  settlement:(body:{amountMinor:number;currency?:string;reference?:string;note?:string;date?:string})=>post<LedgerEntry>('/admin/ledger/settlements/',body),
+  settlement:(body:{amountMinor:number;currency?:string;reference?:string;note?:string;date?:string;gateway?:Gateway})=>post<LedgerEntry>('/admin/ledger/settlements/',body),
   reconcile:()=>req<Reconciliation>('/admin/ledger/reconcile/'),
   time:(params:{user?:number;kind?:string;hideUsage?:boolean;page?:number}={})=>req<Page<TimeLedgerEntry>>(`/admin/ledger/time/${qs(params)}`),
   refund:(paymentId:string,body:{amountMinor?:number;reason:string;reverseCommission:boolean;recordOnly:boolean})=>post<PaymentRow&{ledgerEntryId:number}>(`/admin/billing/payments/${paymentId}/refund/`,body),

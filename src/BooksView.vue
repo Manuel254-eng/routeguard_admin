@@ -24,7 +24,7 @@ const hours=(s:number)=>{const m=Math.round(Math.abs(s)/60),h=Math.floor(m/60),r
 const balance=(s:number)=>{const m=Math.round(s/60);return `${Math.floor(m/60)} h ${String(m%60).padStart(2,'0')} m`}
 const iso=(d:Date)=>d.toISOString().slice(0,10)
 const toMinor=(major:number|string)=>Math.round(Number(major||0)*100)
-const kinds:Array<[string,string]>=[['','All kinds'],['PAYMENT','Paystack payment'],['OFFLINE_SALE','Sale outside Paystack'],['REFUND','Refund'],['PARTNER_PAYOUT','Partner payout'],['SETTLEMENT','Paystack settlement'],['MANUAL','Manual entry'],['REVERSAL','Reversal']]
+const kinds:Array<[string,string]>=[['','All kinds'],['PAYMENT','Online payment'],['OFFLINE_SALE','Sale paid offline'],['REFUND','Refund'],['PARTNER_PAYOUT','Partner payout'],['SETTLEMENT','Provider settlement'],['MANUAL','Manual entry'],['REVERSAL','Reversal']]
 const reversible=new Set(['MANUAL','PARTNER_PAYOUT','SETTLEMENT','OFFLINE_SALE'])
 
 // --- data ---
@@ -70,7 +70,7 @@ async function reverse(e:LedgerEntry){
 }
 
 // --- record forms ---
-const settle=reactive({amount:'',currency:'KES',reference:'',date:iso(today),note:''})
+const settle=reactive<{amount:string;currency:string;reference:string;date:string;note:string;gateway:'paystack'|'intasend'}>({amount:'',currency:'KES',reference:'',date:iso(today),note:'',gateway:'paystack'})
 const payout=reactive({partnerCode:'',amount:'',currency:'KES',reference:'',note:''})
 type FormLine={account:string;debit:string;credit:string;partnerCode:string}
 const manual=reactive({memo:'',currency:'KES',date:iso(today),reference:'',lines:[{account:'',debit:'',credit:'',partnerCode:''},{account:'',debit:'',credit:'',partnerCode:''}] as FormLine[]})
@@ -81,7 +81,7 @@ async function submit(kind:'settlement'|'payout'|'manual'){
   busy.value=true;error.value=''
   try{
     let r:LedgerEntry
-    if(kind==='settlement'){r=await ledgerApi.settlement({amountMinor:toMinor(settle.amount),currency:settle.currency,reference:settle.reference,note:settle.note,date:settle.date});Object.assign(settle,{amount:'',reference:'',note:''})}
+    if(kind==='settlement'){r=await ledgerApi.settlement({amountMinor:toMinor(settle.amount),currency:settle.currency,reference:settle.reference,note:settle.note,date:settle.date,gateway:settle.gateway});Object.assign(settle,{amount:'',reference:'',note:''})}
     else if(kind==='payout'){r=await ledgerApi.payout({partnerCode:payout.partnerCode,amountMinor:toMinor(payout.amount),currency:payout.currency,reference:payout.reference,note:payout.note});Object.assign(payout,{partnerCode:'',amount:'',reference:'',note:''})}
     else{r=await ledgerApi.manual({memo:manual.memo,currency:manual.currency,date:manual.date,reference:manual.reference,lines:manual.lines.filter(l=>toMinor(l.debit)||toMinor(l.credit)).map(l=>({account:l.account,debitMinor:toMinor(l.debit),creditMinor:toMinor(l.credit),...(l.partnerCode?{partnerCode:l.partnerCode}:{})}))});Object.assign(manual,{memo:'',reference:'',lines:[{account:'',debit:'',credit:'',partnerCode:''},{account:'',debit:'',credit:'',partnerCode:''}]})}
     notice.value=`Booked entry #${r.id}: ${r.memo} (${money(r.amountMinor,r.currency)}).`
@@ -176,8 +176,8 @@ async function submit(kind:'settlement'|'payout'|'manual'){
     <p class="hint">Payments, refunds and sales confirmed in Billing are booked automatically. Record here what happens outside RouteGuard. Entries can't be edited or deleted; reverse a mistake from the Journal.</p>
     <div class="record-grid">
       <form class="panel record" @submit.prevent="submit('settlement')">
-        <div class="panel-head"><p><strong>Paystack settlement</strong><small>Paystack paid your balance into the bank. Dr Bank · Cr Paystack balance</small></p></div>
-        <div class="form-grid"><label>Amount<input v-model="settle.amount" type="number" min="0.01" step="0.01" required></label><label>Currency<input v-model="settle.currency" maxlength="3" minlength="3" required></label><label>Date<input v-model="settle.date" type="date" required></label><label>Settlement reference<input v-model="settle.reference" placeholder="From the Paystack dashboard"></label><label class="full">Note<input v-model="settle.note"></label></div>
+        <div class="panel-head"><p><strong>Provider settlement</strong><small>Paystack or IntaSend paid your balance into the bank. Dr Bank · Cr provider balance</small></p></div>
+        <div class="form-grid"><label>Provider<select v-model="settle.gateway"><option value="paystack">Paystack</option><option value="intasend">IntaSend</option></select></label><label>Amount<input v-model="settle.amount" type="number" min="0.01" step="0.01" required></label><label>Currency<input v-model="settle.currency" maxlength="3" minlength="3" required></label><label>Date<input v-model="settle.date" type="date" required></label><label>Settlement reference<input v-model="settle.reference" placeholder="From the provider's dashboard"></label><label class="full">Note<input v-model="settle.note"></label></div>
         <footer class="editor-actions"><button class="primary" :disabled="busy"><LoaderCircle v-if="busy" class="spin" :size="15"/>Book settlement</button></footer>
       </form>
       <form class="panel record" @submit.prevent="submit('payout')">
