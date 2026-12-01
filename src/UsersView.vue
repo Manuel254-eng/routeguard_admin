@@ -154,6 +154,14 @@ defineExpose({reload})
         </tbody></table></div>
       </section>
 
+      <section v-if="user.role!=='admin'&&user.dedicatedIps&&(user.dedicatedIps.held.length||Object.values(user.dedicatedIps.entitled).some(n=>n>0))" class="panel table-panel">
+        <div class="panel-head"><p><strong>Dedicated IPs</strong><small>{{user.dedicatedIps.held.length}} reserved · plan allows {{user.dedicatedIps.entitled.ISP||0}} ISP and {{user.dedicatedIps.entitled.DATACENTER||0}} datacenter<template v-if="(user.dedicatedIps.missing.ISP||0)+(user.dedicatedIps.missing.DATACENTER||0)"> · <b class="neg">{{(user.dedicatedIps.missing.ISP||0)+(user.dedicatedIps.missing.DATACENTER||0)}} waiting for inventory</b></template></small></p></div>
+        <div class="table-wrap"><table class="compact"><thead><tr><th>IP</th><th>Type</th><th>Country</th><th>Reserved</th><th>Until</th></tr></thead><tbody>
+          <tr v-for="r in user.dedicatedIps.held" :key="r.proxyId"><td><b>{{r.label}}</b></td><td>{{r.proxyType==='ISP'?'ISP':'Datacenter'}}</td><td>{{r.countryCode}}</td><td>{{dateTime(r.since)}}</td><td>{{dateTime(r.until)}}</td></tr>
+          <tr v-if="!user.dedicatedIps.held.length"><td colspan="5" class="empty">None reserved yet.</td></tr>
+        </tbody></table></div>
+      </section>
+
       <section class="panel table-panel">
         <div class="panel-head"><p><strong>Extra time ledger</strong><small>Hours bought, granted and adjusted (minute-by-minute usage in Books → Time ledger)</small></p><button @click="router.push({path:'/books',query:{tab:'time',user:String(user.id)}})">Full ledger</button></div>
         <div class="table-wrap"><table class="compact"><thead><tr><th>When</th><th>What</th><th>Change</th><th>Balance after</th><th>By</th></tr></thead><tbody>
