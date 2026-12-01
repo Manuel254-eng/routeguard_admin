@@ -2,7 +2,7 @@
 import {computed,onMounted,reactive,ref,watch} from 'vue'
 import {useRoute,useRouter} from 'vue-router'
 import {AlertTriangle,BadgeCheck,Ban,Clock,CreditCard,Hourglass,LoaderCircle,Package,Pencil,Plus,RefreshCw,Trash2,Undo2,UserRound,X} from 'lucide-vue-next'
-import {ApiError,billingApi,ledgerApi,type CustomerBilling,type Decision,type Gateway,type PaymentRow,type PaymentSettings,type Plan,type SubscriptionRow,type TopUpPackage,type TopUpRow} from './api'
+import {ApiError,PROXY_TYPES,billingApi,ledgerApi,proxyTypeName,type ProxyType,type CustomerBilling,type Decision,type Gateway,type PaymentRow,type PaymentSettings,type Plan,type SubscriptionRow,type TopUpPackage,type TopUpRow} from './api'
 
 const emit=defineEmits<{unauthorized:[]}>()
 type Tab='queue'|'subscriptions'|'topups'|'payments'|'catalogue'|'providers'
@@ -125,15 +125,16 @@ async function submitRefund(){
   try{const r=await ledgerApi.refund(p.id,{amountMinor:Math.round(Number(refundForm.amount)*100),reason:refundForm.reason.trim(),reverseCommission:refundForm.reverseCommission,recordOnly:refundForm.recordOnly});notice.value=`Refunded ${money(Math.round(Number(refundForm.amount)*100),p.currency)} of ${p.reference} — booked as entry #${r.ledgerEntryId}.`;refunding.value=null;await reload()}
   catch(e){fail(e)}finally{busy.value=null}
 }
-const catalogForm=reactive({code:'',name:'',description:'',price:0,currency:'USD',durationDays:30,dailyAllowanceHours:4,maxDevices:1,hours:1,isActive:true,isPopular:false,sortOrder:0})
-function editPlan(p:Plan|null){editing.value={kind:'plan',id:p?.id??null};Object.assign(catalogForm,p?{code:p.code,name:p.name,description:p.description,price:p.priceCents/100,currency:p.currency,durationDays:p.durationDays,dailyAllowanceHours:p.dailyAllowanceMinutes/60,maxDevices:p.maxDevices,isActive:p.isActive,isPopular:p.isPopular,sortOrder:p.sortOrder}:{code:'',name:'',description:'',price:15,currency:'USD',durationDays:30,dailyAllowanceHours:4,maxDevices:1,isActive:true,isPopular:false,sortOrder:0})}
+const catalogForm=reactive({code:'',name:'',description:'',price:0,currency:'USD',durationDays:30,dailyAllowanceHours:4,maxDevices:1,proxyTypes:['DATACENTER'] as ProxyType[],hours:1,isActive:true,isPopular:false,sortOrder:0})
+const toggleType=(t:ProxyType)=>{catalogForm.proxyTypes=catalogForm.proxyTypes.includes(t)?catalogForm.proxyTypes.filter(x=>x!==t):[...catalogForm.proxyTypes,t]}
+function editPlan(p:Plan|null){editing.value={kind:'plan',id:p?.id??null};Object.assign(catalogForm,p?{code:p.code,name:p.name,description:p.description,price:p.priceCents/100,currency:p.currency,durationDays:p.durationDays,dailyAllowanceHours:p.dailyAllowanceMinutes/60,maxDevices:p.maxDevices,proxyTypes:[...(p.proxyTypes||[])],isActive:p.isActive,isPopular:p.isPopular,sortOrder:p.sortOrder}:{code:'',name:'',description:'',price:15,currency:'USD',durationDays:30,dailyAllowanceHours:4,maxDevices:1,proxyTypes:['DATACENTER'],isActive:true,isPopular:false,sortOrder:0})}
 function editPackage(p:TopUpPackage|null){editing.value={kind:'package',id:p?.id??null};Object.assign(catalogForm,p?{code:p.code,name:p.name,price:p.priceCents/100,currency:p.currency,hours:p.minutes/60,isActive:p.isActive,sortOrder:p.sortOrder}:{code:'',name:'',price:1,currency:'USD',hours:1,isActive:true,sortOrder:0})}
 async function saveCatalog(){
   const e=editing.value;if(!e)return
   busy.value='catalog';error.value=''
   const common={code:catalogForm.code.trim(),name:catalogForm.name.trim(),priceCents:Math.round(catalogForm.price*100),currency:catalogForm.currency.trim().toUpperCase(),isActive:catalogForm.isActive,sortOrder:catalogForm.sortOrder}
   try{
-    if(e.kind==='plan')await billingApi.savePlan(e.id,{...common,description:catalogForm.description.trim(),durationDays:catalogForm.durationDays,dailyAllowanceMinutes:Math.round(catalogForm.dailyAllowanceHours*60),maxDevices:catalogForm.maxDevices,isPopular:catalogForm.isPopular})
+    if(e.kind==='plan')await billingApi.savePlan(e.id,{...common,description:catalogForm.description.trim(),durationDays:catalogForm.durationDays,dailyAllowanceMinutes:Math.round(catalogForm.dailyAllowanceHours*60),maxDevices:catalogForm.maxDevices,proxyTypes:PROXY_TYPES.map(t=>t.code).filter(c=>catalogForm.proxyTypes.includes(c)),isPopular:catalogForm.isPopular})
     else await billingApi.savePackage(e.id,{...common,minutes:Math.round(catalogForm.hours*60)})
     notice.value=`${common.name} saved. Changes apply to new purchases only.`;editing.value=null;await loadTab()
   }catch(err){fail(err)}finally{busy.value=null}
@@ -210,7 +211,7 @@ async function remove(kind:'plan'|'package',item:Plan|TopUpPackage){
     <div class="tools"><div class="chips"><button v-for="[value,label] in filters[tab]" :key="value" :class="{active:statusFilter===value}" @click="setFilter(value)">{{label}}</button></div><small>{{listCount}} records</small></div>
     <div class="table-wrap">
       <table v-if="tab==='subscriptions'"><thead><tr><th>Customer</th><th>Plan</th><th>Status</th><th>Period</th><th>Price</th><th>Reference</th><th></th></tr></thead><tbody>
-        <tr v-for="s in subs" :key="s.id"><td><button class="link" @click="openCustomer(s.userId,s.userEmail)">{{s.userEmail}}</button><small>requested {{date(s.requestedAt)}}</small></td><td><b>{{s.planName}}</b><small>{{hours(s.dailyAllowanceMinutes*60)}}/day · {{s.maxDevices}} device{{s.maxDevices===1?'':'s'}}</small></td><td><em :class="isExpired(s)?'expired':s.status.toLowerCase()">{{isExpired(s)?'EXPIRED':s.status}}</em></td><td><template v-if="s.startsAt">{{date(s.startsAt)}} → {{date(s.expiresAt)}}<small v-if="s.status==='ACTIVE'&&!isExpired(s)">{{daysLeft(s.expiresAt)}} days left</small></template><template v-else>—</template></td><td>{{money(s.priceCents,s.currency)}}</td><td><code v-if="s.paymentReference">{{s.paymentReference}}</code><small v-if="s.adminNote">{{s.adminNote}}</small></td><td><div class="row-actions"><template v-if="s.status==='PENDING'"><button class="row-action edit" @click="decide('subscription','activate',s)">Activate</button><button class="row-action" @click="decide('subscription','reject',s)">Reject</button></template><button v-else-if="s.status==='ACTIVE'&&!isExpired(s)" class="row-action" @click="decide('subscription','cancel',s)">Cancel</button></div></td></tr>
+        <tr v-for="s in subs" :key="s.id"><td><button class="link" @click="openCustomer(s.userId,s.userEmail)">{{s.userEmail}}</button><small>requested {{date(s.requestedAt)}}</small></td><td><b>{{s.planName}}</b><small>{{hours(s.dailyAllowanceMinutes*60)}}/day · {{s.maxDevices}} device{{s.maxDevices===1?'':'s'}}<template v-if="s.proxyTypes?.length"> · {{s.proxyTypes.map(proxyTypeName).join(', ')}}</template></small></td><td><em :class="isExpired(s)?'expired':s.status.toLowerCase()">{{isExpired(s)?'EXPIRED':s.status}}</em></td><td><template v-if="s.startsAt">{{date(s.startsAt)}} → {{date(s.expiresAt)}}<small v-if="s.status==='ACTIVE'&&!isExpired(s)">{{daysLeft(s.expiresAt)}} days left</small></template><template v-else>—</template></td><td>{{money(s.priceCents,s.currency)}}</td><td><code v-if="s.paymentReference">{{s.paymentReference}}</code><small v-if="s.adminNote">{{s.adminNote}}</small></td><td><div class="row-actions"><template v-if="s.status==='PENDING'"><button class="row-action edit" @click="decide('subscription','activate',s)">Activate</button><button class="row-action" @click="decide('subscription','reject',s)">Reject</button></template><button v-else-if="s.status==='ACTIVE'&&!isExpired(s)" class="row-action" @click="decide('subscription','cancel',s)">Cancel</button></div></td></tr>
         <tr v-if="!subs.length"><td colspan="7" class="empty">No subscriptions match.</td></tr>
       </tbody></table>
       <table v-else-if="tab==='topups'"><thead><tr><th>Customer</th><th>Package</th><th>Status</th><th>Price</th><th>Requested</th><th>Reference</th><th></th></tr></thead><tbody>
@@ -230,9 +231,9 @@ async function remove(kind:'plan'|'package',item:Plan|TopUpPackage){
     <p class="hint">Price and allowance changes apply to new purchases. Existing subscriptions keep the terms they were bought with.</p>
     <section class="panel table-panel">
       <div class="panel-head"><p><strong>Subscription plans</strong><small>What customers can subscribe to</small></p><button @click="editPlan(null)"><Plus :size="13"/> Add plan</button></div>
-      <div class="table-wrap"><table><thead><tr><th>Plan</th><th>Price</th><th>Duration</th><th>Daily time</th><th>Devices</th><th>Visibility</th><th></th></tr></thead><tbody>
-        <tr v-for="p in plans" :key="p.id"><td><b>{{p.name}}</b><small>{{p.code}}<template v-if="p.isPopular"> · Most Popular</template></small></td><td>{{money(p.priceCents,p.currency)}}</td><td>{{p.durationDays}} days</td><td>{{hours(p.dailyAllowanceMinutes*60)}}</td><td>{{p.maxDevices}}</td><td><em :class="p.isActive?'active':'disabled'">{{p.isActive?'ON SALE':'HIDDEN'}}</em></td><td><div class="row-actions"><button class="row-action edit" @click="editPlan(p)"><Pencil :size="12"/>Edit</button><button class="row-action" :disabled="busy===p.id" @click="toggleActive('plan',p)">{{p.isActive?'Hide':'Show'}}</button><button class="row-action danger" :disabled="busy===p.id" @click="remove('plan',p)"><Trash2 :size="12"/></button></div></td></tr>
-        <tr v-if="!plans.length"><td colspan="7" class="empty">No plans yet.</td></tr>
+      <div class="table-wrap"><table><thead><tr><th>Plan</th><th>Price</th><th>Duration</th><th>Daily time</th><th>Devices</th><th>Proxy types</th><th>Visibility</th><th></th></tr></thead><tbody>
+        <tr v-for="p in plans" :key="p.id"><td><b>{{p.name}}</b><small>{{p.code}}<template v-if="p.isPopular"> · Most Popular</template></small></td><td>{{money(p.priceCents,p.currency)}}</td><td>{{p.durationDays}} days</td><td>{{hours(p.dailyAllowanceMinutes*60)}}</td><td>{{p.maxDevices}}</td><td>{{(p.proxyTypes||[]).map(proxyTypeName).join(', ')||'—'}}</td><td><em :class="p.isActive?'active':'disabled'">{{p.isActive?'ON SALE':'HIDDEN'}}</em></td><td><div class="row-actions"><button class="row-action edit" @click="editPlan(p)"><Pencil :size="12"/>Edit</button><button class="row-action" :disabled="busy===p.id" @click="toggleActive('plan',p)">{{p.isActive?'Hide':'Show'}}</button><button class="row-action danger" :disabled="busy===p.id" @click="remove('plan',p)"><Trash2 :size="12"/></button></div></td></tr>
+        <tr v-if="!plans.length"><td colspan="8" class="empty">No plans yet.</td></tr>
       </tbody></table></div>
     </section>
     <section class="panel table-panel">
@@ -287,13 +288,14 @@ async function remove(kind:'plan'|'package',item:Plan|TopUpPackage){
           <label>Duration (days)<input v-model.number="catalogForm.durationDays" type="number" min="1" required></label>
           <label>Daily time (hours)<input v-model.number="catalogForm.dailyAllowanceHours" type="number" min="0.25" step="0.25" required></label>
           <label>Devices<input v-model.number="catalogForm.maxDevices" type="number" min="1" required></label>
+          <fieldset class="full type-picks"><legend>Proxy types included</legend><label v-for="t in PROXY_TYPES" :key="t.code" class="check"><input type="checkbox" :checked="catalogForm.proxyTypes.includes(t.code)" @change="toggleType(t.code)">{{t.name}}</label><small v-if="!catalogForm.proxyTypes.length" class="flag">Choose at least one.</small><small v-else>Customers on this plan can switch between these in the extension. Existing subscriptions keep the types they were bought with.</small></fieldset>
           <label class="full check"><input v-model="catalogForm.isPopular" type="checkbox">Show a "Most Popular" badge</label>
         </template>
         <label v-else>Hours<input v-model.number="catalogForm.hours" type="number" min="0.25" step="0.25" required></label>
         <label>Sort order<input v-model.number="catalogForm.sortOrder" type="number"></label>
         <label class="full check"><input v-model="catalogForm.isActive" type="checkbox">On sale (visible to customers)</label>
       </div>
-      <footer><button type="button" @click="editing=null">Cancel</button><button class="primary" :disabled="busy==='catalog'"><LoaderCircle v-if="busy==='catalog'" class="spin" :size="16"/>Save</button></footer>
+      <footer><button type="button" @click="editing=null">Cancel</button><button class="primary" :disabled="busy==='catalog'||(editing?.kind==='plan'&&!catalogForm.proxyTypes.length)"><LoaderCircle v-if="busy==='catalog'" class="spin" :size="16"/>Save</button></footer>
     </form>
   </div>
 
