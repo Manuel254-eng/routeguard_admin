@@ -2,7 +2,7 @@
 import {computed,onMounted,reactive,ref,watch} from 'vue'
 import {useRoute,useRouter} from 'vue-router'
 import {AlertTriangle,BadgeCheck,Ban,Clock,CreditCard,Hourglass,LoaderCircle,Package,Pencil,Plus,RefreshCw,Trash2,Undo2,UserRound,X} from 'lucide-vue-next'
-import {ApiError,PROXY_TYPES,billingApi,ledgerApi,proxyTypeName,type ProxyType,type CustomerBilling,type Decision,type Gateway,type PaymentRow,type PaymentSettings,type Plan,type SubscriptionRow,type TopUpPackage,type TopUpRow} from './api'
+import {ApiError,PROXY_TYPES,billingApi,ledgerApi,proxyTypeName,type ProxyType,type CustomerBilling,type Decision,type Gateway,type PaymentRow,type PaymentSettings,type ProviderKeyName,type Plan,type SubscriptionRow,type TopUpPackage,type TopUpRow} from './api'
 
 const emit=defineEmits<{unauthorized:[]}>()
 type Tab='queue'|'subscriptions'|'topups'|'payments'|'catalogue'|'providers'
@@ -56,6 +56,28 @@ const gatewayName=(g:string)=>g==='intasend'?'IntaSend':'Paystack'
 const providerMethods:Array<{key:'mpesaGateway'|'cardGateway';label:string;hint:string}>=[{key:'mpesaGateway',label:'M-Pesa',hint:'Who sends the M-Pesa prompt to the customer\'s phone.'},{key:'cardGateway',label:'Card',hint:'Whose secure card page the customer pays on.'}]
 const providersChanged=computed(()=>!!providers.value&&(providerForm.mpesaGateway!==providers.value.mpesaGateway||providerForm.cardGateway!==providers.value.cardGateway))
 const apiOrigin=computed(()=>{try{return new URL(import.meta.env.VITE_API_BASE_URL||'http://127.0.0.1:8000').origin}catch{return location.origin}})
+// --- provider keys (write-only: the API returns only whether each is set and its last 4 characters) ---
+const keyFields:Array<{name:ProviderKeyName;field:'paystackSecretKey'|'intasendApiToken'|'intasendPublishableKey'|'intasendWebhookChallenge';gateway:Gateway;placeholder:string}>=[
+  {name:'paystack_secret_key',field:'paystackSecretKey',gateway:'paystack',placeholder:'sk_live_… or sk_test_…'},
+  {name:'intasend_publishable_key',field:'intasendPublishableKey',gateway:'intasend',placeholder:'ISPubKey_live_… or ISPubKey_test_…'},
+  {name:'intasend_api_token',field:'intasendApiToken',gateway:'intasend',placeholder:'ISSecretKey_… (API token)'},
+  {name:'intasend_webhook_challenge',field:'intasendWebhookChallenge',gateway:'intasend',placeholder:'Same string as in the IntaSend dashboard'},
+]
+const keyForm=reactive<Record<string,string>>({paystackSecretKey:'',intasendApiToken:'',intasendPublishableKey:'',intasendWebhookChallenge:''})
+const keysChanged=computed(()=>Object.values(keyForm).some(v=>v.trim()))
+const keySource=(name:ProviderKeyName)=>{const k=providers.value?.keys?.[name];if(!k||!k.set)return 'Not set';return `${k.source==='database'?'Saved here':'From the server environment'} · ${k.hint}`}
+async function saveKeys(){
+  const body:Record<string,string>={};for(const [k,v] of Object.entries(keyForm))if(v.trim())body[k]=v.trim()
+  busy.value='keys';error.value=''
+  try{providers.value=await billingApi.savePaymentSettings(body);for(const k of Object.keys(keyForm))keyForm[k]='';notice.value='Keys saved (encrypted). They are used for new payments straight away.'}
+  catch(e){fail(e)}finally{busy.value=null}
+}
+async function clearKey(f:typeof keyFields[number]){
+  if(!confirm(`Remove the saved ${providers.value?.keys?.[f.name]?.label??'key'}? RouteGuard falls back to the server environment value, if there is one.`))return
+  busy.value='keys';error.value=''
+  try{providers.value=await billingApi.savePaymentSettings({[f.field]:''});notice.value='Saved key removed.'}catch(e){fail(e)}finally{busy.value=null}
+}
+
 async function saveProviders(){
   busy.value='providers';error.value=''
   try{providers.value=await billingApi.savePaymentSettings({...providerForm});notice.value=`Saved. New M-Pesa payments use ${gatewayName(providers.value.mpesaGateway)}, new card payments use ${gatewayName(providers.value.cardGateway)}.`}
@@ -199,10 +221,23 @@ async function remove(kind:'plan'|'package',item:Plan|TopUpPackage){
       </div>
       <footer class="editor-actions"><small v-if="providers.updatedBy">Last changed by {{providers.updatedBy}} · {{dateTime(providers.updatedAt)}}</small><button class="primary" :disabled="!providersChanged||busy==='providers'" @click="saveProviders"><LoaderCircle v-if="busy==='providers'" class="spin" :size="15"/>Save</button></footer>
     </section>
+    <section v-if="providers" class="panel provider-keys">
+      <div class="panel-head"><p><strong>Provider keys</strong><small>Stored encrypted and never shown again; only the last 4 characters are displayed. Leave a field empty to keep the current key.</small></p></div>
+      <div class="key-grid">
+        <template v-for="g in gatewayIds" :key="g">
+          <h3>{{providers.gateways[g].name}}</h3>
+          <label v-for="f in keyFields.filter(x=>x.gateway===g)" :key="f.name">
+            <span>{{providers.keys?.[f.name]?.label}} <small :class="{missing:!providers.keys?.[f.name]?.set}">{{keySource(f.name)}}</small></span>
+            <span class="key-input"><input v-model="keyForm[f.field]" type="password" autocomplete="off" spellcheck="false" :placeholder="f.placeholder"><button v-if="providers.keys?.[f.name]?.source==='database'" type="button" class="row-action danger" :disabled="busy==='keys'" @click="clearKey(f)">Remove</button></span>
+          </label>
+        </template>
+      </div>
+      <footer class="editor-actions"><small>Changes are recorded in the audit log (which keys changed, never their values).</small><button class="primary" :disabled="!keysChanged||busy==='keys'" @click="saveKeys"><LoaderCircle v-if="busy==='keys'" class="spin" :size="15"/>Save keys</button></footer>
+    </section>
     <section v-if="providers" class="panel table-panel">
-      <div class="panel-head"><p><strong>Provider setup</strong><small>Keys live in the server's environment; the webhook address goes in each provider's dashboard.</small></p></div>
+      <div class="panel-head"><p><strong>Provider setup</strong><small>Put each webhook address in the provider's dashboard.</small></p></div>
       <div class="table-wrap"><table><thead><tr><th>Provider</th><th>Status</th><th>Mode</th><th>Webhook address</th></tr></thead><tbody>
-        <tr v-for="g in gatewayIds" :key="g"><td><b>{{providers.gateways[g].name}}</b></td><td><em :class="providers.gateways[g].configured?'active':'disabled'">{{providers.gateways[g].configured?'READY':'NOT SET UP'}}</em><small v-if="!providers.gateways[g].configured">{{g==='intasend'?'Set INTASEND_API_TOKEN, INTASEND_PUBLISHABLE_KEY and INTASEND_WEBHOOK_CHALLENGE':'Set PAYSTACK_SECRET_KEY'}}</small></td><td>{{providers.gateways[g].testMode?'Test':'Live'}}</td><td><code>{{apiOrigin}}{{providers.gateways[g].webhookPath}}</code></td></tr>
+        <tr v-for="g in gatewayIds" :key="g"><td><b>{{providers.gateways[g].name}}</b></td><td><em :class="providers.gateways[g].configured?'active':'disabled'">{{providers.gateways[g].configured?'READY':'NOT SET UP'}}</em><small v-if="!providers.gateways[g].configured">{{g==='intasend'?'Add the IntaSend publishable key, API token and webhook challenge above':'Add the Paystack secret key above'}}</small></td><td>{{providers.gateways[g].testMode?'Test':'Live'}}</td><td><code>{{apiOrigin}}{{providers.gateways[g].webhookPath}}</code></td></tr>
       </tbody></table></div>
     </section>
   </template>

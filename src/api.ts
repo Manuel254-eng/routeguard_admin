@@ -25,7 +25,9 @@ export interface CustomerBilling{status:{subscription:SubSummary|null;upcomingSu
 export type Decision={paymentReference?:string;note?:string}
 export type Gateway='paystack'|'intasend'
 export interface GatewayStatus{name:string;configured:boolean;testMode:boolean;webhookPath:string}
-export interface PaymentSettings{mpesaGateway:Gateway;cardGateway:Gateway;gateways:Record<Gateway,GatewayStatus>;updatedAt:string;updatedBy:string|null}
+export interface ProviderKeyStatus{label:string;set:boolean;source:'database'|'environment'|null;hint:string}
+export type ProviderKeyName='paystack_secret_key'|'intasend_api_token'|'intasend_publishable_key'|'intasend_webhook_challenge'
+export interface PaymentSettings{mpesaGateway:Gateway;cardGateway:Gateway;gateways:Record<Gateway,GatewayStatus>;keys?:Record<ProviderKeyName,ProviderKeyStatus>;updatedAt:string;updatedBy:string|null}
 const qs=(params:Record<string,string|number|boolean|undefined>)=>{const q=new URLSearchParams();for(const [k,v] of Object.entries(params))if(v!==undefined&&v!=='')q.set(k,String(v));const s=q.toString();return s?`?${s}`:''}
 const post=<T>(path:string,body:unknown={})=>req<T>(path,{method:'POST',body:JSON.stringify(body)})
 export const billingApi={
@@ -43,7 +45,7 @@ export const billingApi={
   customer:(userId:number)=>req<CustomerBilling>(`/admin/billing/users/${userId}/`),
   adjustTime:(userId:number,minutes:number,note:string)=>post<CustomerBilling['status']>(`/admin/billing/users/${userId}/`,{minutes,note}),
   paymentSettings:()=>req<PaymentSettings>('/admin/billing/payment-settings/'),
-  savePaymentSettings:(body:{mpesaGateway?:Gateway;cardGateway?:Gateway})=>req<PaymentSettings>('/admin/billing/payment-settings/',{method:'PUT',body:JSON.stringify(body)}),
+  savePaymentSettings:(body:{mpesaGateway?:Gateway;cardGateway?:Gateway;paystackSecretKey?:string;intasendApiToken?:string;intasendPublishableKey?:string;intasendWebhookChallenge?:string})=>req<PaymentSettings>('/admin/billing/payment-settings/',{method:'PUT',body:JSON.stringify(body)}),
 }
 
 // --- users & activity ---------------------------------------------------------------------------
