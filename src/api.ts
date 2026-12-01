@@ -39,7 +39,7 @@ export const billingApi={
 }
 
 // --- users & activity ---------------------------------------------------------------------------
-export interface UserRow{id:number;email:string;name:string;isActive:boolean;role:'admin'|'partner'|'customer';partnerCode:string|null;dateJoined:string;lastLogin:string|null;activeUntil:string|null;usedTodaySeconds:number;lastSeenAt:string|null;sitesLast7Days:number;isTestAccount:boolean}
+export interface UserRow{id:number;email:string;name:string;isActive:boolean;role:'admin'|'partner'|'customer';partnerCode:string|null;dateJoined:string;lastLogin:string|null;activeUntil:string|null;usedTodaySeconds:number;lastSeenAt:string|null;sitesLast7Days:number;isTestAccount:boolean;timeZone:string}
 export interface UserDetail extends UserRow, CustomerBilling{partner:{code:string;name:string}|null}
 export interface SiteRow{site:string;activeSeconds:number;connections:number;bytes:number;firstSeenAt:string;lastSeenAt:string;days:number}
 export interface SiteActivity{from:string;to:string;retentionDays:number;totals:{sites:number;connections:number;bytes:number;activeSeconds:number};days:Array<{date:string;activeSeconds:number;bytes:number;sites:number}>;sites:SiteRow[]}
@@ -51,6 +51,7 @@ export const usersApi={
   deactivate:(id:number)=>post<UserRow>(`/admin/users/${id}/deactivate/`),
   reactivate:(id:number)=>post<UserRow>(`/admin/users/${id}/reactivate/`),
   grantPlan:(id:number,planCode:string,note='')=>post<UserRow>(`/admin/users/${id}/grant-plan/`,{planCode,note}),
+  setTimeZone:(id:number,timeZone:string)=>post<UserRow>(`/admin/users/${id}/time-zone/`,{timeZone}),
 }
 
 // --- ledger -----------------------------------------------------------------------------------

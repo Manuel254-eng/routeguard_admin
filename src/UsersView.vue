@@ -44,6 +44,13 @@ async function toggleActive(){
 }
 const grant=reactive({open:false,planCode:''})
 async function openGrant(){await loadPlans();Object.assign(grant,{open:true,planCode:user.value?.status.subscription?.planCode??plans.value[0]?.code??''})}
+async function changeTimeZone(){
+  const u=user.value;if(!u)return
+  const zone=prompt(`Time zone for ${u.email} — their daily hours reset at midnight here.\nUse an IANA name, e.g. Africa/Nairobi, Africa/Lagos, Europe/London.`,u.timeZone)
+  if(!zone||zone.trim()===u.timeZone)return
+  busy.value=true;error.value=''
+  try{const r=await usersApi.setTimeZone(u.id,zone.trim());user.value={...u,timeZone:r.timeZone};notice.value=`Daily hours for ${u.email} now reset at midnight ${r.timeZone}.`}catch(e){fail(e)}finally{busy.value=false}
+}
 async function submitGrant(){const u=user.value;if(!u)return;busy.value=true;error.value='';try{await usersApi.grantPlan(u.id,grant.planCode);grant.open=false;const id=u.id;user.value=null;await loadUser(id);notice.value='Plan granted free. If they already had a plan, it starts when the current one ends.'}catch(e){fail(e)}finally{busy.value=false}}
 const sorts:Array<[string,string]>=[['-lastSeenAt','Recently active'],['-usedTodaySeconds','Most time today'],['-dateJoined','Newest'],['email','Email A–Z']]
 async function loadList(){loading.value=true;error.value='';try{const r=await usersApi.list({...q.value,search:q.value.search||undefined,role:q.value.role||undefined});users.value=r.results;count.value=r.count}catch(e){fail(e)}finally{loading.value=false}}
@@ -105,6 +112,7 @@ defineExpose({reload})
           <div><dt>Extra time</dt><dd>{{dur(user.status.purchasedSeconds)}}</dd></div>
           <div><dt>Partner</dt><dd>{{user.partner?.name||'—'}}</dd><small v-if="user.partner">{{user.partner.code}}</small></div>
           <div><dt>Joined</dt><dd>{{date(user.dateJoined)}}</dd><small>last sign-in {{ago(user.lastLogin)}}</small></div>
+          <div><dt>Daily reset</dt><dd>Midnight</dd><small>{{user.timeZone.replace(/_/g,' ')}} <button v-if="user.role==='customer'" class="link" :disabled="busy" @click="changeTimeZone">change</button></small></div>
         </dl>
       </section>
 
