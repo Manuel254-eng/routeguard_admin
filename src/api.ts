@@ -1,8 +1,45 @@
 const BASE=(import.meta.env.VITE_API_BASE_URL||'http://127.0.0.1:8000/api/v1').replace(/\/$/,'')
 const KEY='routeguard.admin.access'
-export const session={get token(){return sessionStorage.getItem(KEY)},set token(v:string|null){v?sessionStorage.setItem(KEY,v):sessionStorage.removeItem(KEY)}}
+const REFRESH_KEY='routeguard.admin.refresh',ACTIVITY_KEY='routeguard.admin.activity'
+/** Signed out after this long without mouse / keyboard / scroll activity (the API enforces it too). */
+export const IDLE_MS=15*60_000
+const store=(k:string,v:string|null)=>{v?sessionStorage.setItem(k,v):sessionStorage.removeItem(k)}
+/** Tokens live in this tab only (sessionStorage): closing the tab signs out. Clearing the access token clears the refresh token too. */
+export const session={
+  get token(){return sessionStorage.getItem(KEY)},
+  set token(v:string|null){store(KEY,v);if(!v)store(REFRESH_KEY,null)},
+  get refresh(){return sessionStorage.getItem(REFRESH_KEY)},
+  set refresh(v:string|null){store(REFRESH_KEY,v)},
+}
+const jwtExp=(t:string|null)=>{try{return t?JSON.parse(atob(t.split('.')[1].replace(/-/g,'+').replace(/_/g,'/'))).exp*1000:0}catch{return 0}}
+export const lastActivity=()=>Number(sessionStorage.getItem(ACTIVITY_KEY)||0)
+export const markActivity=()=>sessionStorage.setItem(ACTIVITY_KEY,String(Date.now()))
+export const isIdle=()=>Date.now()-lastActivity()>IDLE_MS
+let refreshing:Promise<boolean>|null=null
+/** Swap the refresh token for new tokens (the API rotates admin refresh tokens every time). */
+export function renewSession():Promise<boolean>{
+  if(!session.refresh||isIdle())return Promise.resolve(false)
+  refreshing??=fetch(`${BASE}/auth/refresh/`,{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify({refresh:session.refresh})})
+    .then(async r=>{if(!r.ok)return false;const b=await r.json();session.token=b.access;session.refresh=b.refresh||session.refresh;return true})
+    .catch(()=>false).finally(()=>{refreshing=null})
+  return refreshing
+}
+/** Watches activity; renews the session while someone is working, calls onIdle after IDLE_MS without activity. Returns a stop function. */
+export function watchIdle(onIdle:()=>void){
+  let last=0
+  const mark=()=>{const n=Date.now();if(n-last>5000){last=n;markActivity()}}
+  const events=['mousemove','mousedown','keydown','scroll','touchstart','visibilitychange']
+  events.forEach(e=>window.addEventListener(e,mark,{passive:true}))
+  if(!lastActivity())markActivity()
+  const timer=window.setInterval(()=>{
+    if(!session.token)return
+    if(isIdle()){onIdle();return}
+    if(jwtExp(session.token)-Date.now()<4*60_000)void renewSession()
+  },30_000)
+  return()=>{window.clearInterval(timer);events.forEach(e=>window.removeEventListener(e,mark))}
+}
 export class ApiError extends Error{constructor(message:string,readonly status:number){super(message)}}
-async function req<T>(path:string,options:RequestInit={}):Promise<T>{const headers=new Headers(options.headers);headers.set('Accept','application/json');if(options.body)headers.set('Content-Type','application/json');if(session.token)headers.set('Authorization',`Bearer ${session.token}`);const response=await fetch(`${BASE}${path}`,{...options,headers});const body=response.status===204?null:await response.json().catch(()=>null);if(!response.ok){const d=body?.error?.details;const field=d&&typeof d==='object'?(Object.values(d).flat().find(x=>typeof x==='string') as string|undefined):undefined;throw new ApiError(field||body?.error?.message||body?.detail||`Request failed (${response.status})`,response.status)}return body as T}
+async function req<T>(path:string,options:RequestInit={},retried=false):Promise<T>{const headers=new Headers(options.headers);headers.set('Accept','application/json');if(options.body)headers.set('Content-Type','application/json');if(session.token)headers.set('Authorization',`Bearer ${session.token}`);const response=await fetch(`${BASE}${path}`,{...options,headers});if(response.status===401&&!retried&&session.refresh&&!path.startsWith('/auth/login')&&await renewSession())return req<T>(path,options,true);const body=response.status===204?null:await response.json().catch(()=>null);if(!response.ok){const d=body?.error?.details;const field=d&&typeof d==='object'?(Object.values(d).flat().find(x=>typeof x==='string') as string|undefined):undefined;throw new ApiError(field||body?.error?.message||body?.detail||`Request failed (${response.status})`,response.status)}return body as T}
 export interface Stats{proxies:{total:number;available:number;reserved:number;assigned:number;disabled:number;unhealthy:number};assignments:{active:number;failures:number};users:{total:number;active:number};routingEnabled:boolean;dedicatedWaiting?:number}
 export type ProxyType='DATACENTER'|'ISP'|'RESIDENTIAL'
 export const PROXY_TYPES:Array<{code:ProxyType;name:string}>=[{code:'DATACENTER',name:'Datacenter'},{code:'ISP',name:'ISP'},{code:'RESIDENTIAL',name:'Residential'}]
@@ -11,7 +48,7 @@ export interface ProxyRow{id:string;label:string;provider:string;countryCode:str
 export interface LocationRow{countryCode:string;countryName:string;proxies:number;enabled:number;unhealthy:number;activeAssignments:number;providers:string[];proxyTypes:ProxyType[]}
 export interface AuditEvent{id:string;eventType:string;actor:string;resourceType:string;resourceId:string;createdAt:string}
 export interface CurrentUser{email:string;username:string;mustChangePassword:boolean}
-export const api={async login(email:string,password:string){const x=await req<{access:string}>('/auth/login/',{method:'POST',body:JSON.stringify({email,password})});session.token=x.access},me:()=>req<CurrentUser>('/auth/me/'),changePassword:(currentPassword:string,newPassword:string,code='')=>req<{user:CurrentUser}>('/auth/change-password/',{method:'POST',body:JSON.stringify({currentPassword,newPassword,code})}),passwordCode:()=>req<{sent:boolean;email:string;codeTtlMinutes:number}>('/auth/change-password/code/',{method:'POST'}),dashboard:()=>req<Stats>('/admin/dashboard/'),proxies:()=>req<{count:number;results:ProxyRow[]}>('/admin/proxies/?ordering=-updated_at'),locations:()=>req<LocationRow[]>('/admin/locations/'),audit:()=>req<{count:number;results:AuditEvent[]}>('/admin/audit-events/?ordering=-created_at'),proxyAction:(id:string,action:'enable'|'disable')=>req<ProxyRow>(`/admin/proxies/${id}/${action}/`,{method:'POST'}),createProxy:(payload:Record<string,unknown>)=>req<ProxyRow>('/admin/proxies/',{method:'POST',body:JSON.stringify(payload)}),updateProxy:(id:string,payload:Record<string,unknown>)=>req<ProxyRow>(`/admin/proxies/${id}/`,{method:'PATCH',body:JSON.stringify(payload)}),dedicatedWaiting:()=>req<{waiting:Array<{userId:number;email:string;type:string;missing:number}>}>('/admin/dedicated-ips/waiting/'),fillDedicated:()=>req<{waiting:Array<{userId:number;email:string;type:string;missing:number}>}>('/admin/dedicated-ips/waiting/',{method:'POST'})}
+export const api={async login(email:string,password:string){const x=await req<{access:string;refresh:string}>('/auth/login/',{method:'POST',body:JSON.stringify({email,password})});session.token=x.access;session.refresh=x.refresh;markActivity()},async logout(){const refresh=session.refresh;if(refresh)await req<null>('/auth/logout/',{method:'POST',body:JSON.stringify({refresh})}).catch(()=>null)},me:()=>req<CurrentUser>('/auth/me/'),changePassword:(currentPassword:string,newPassword:string,code='')=>req<{user:CurrentUser}>('/auth/change-password/',{method:'POST',body:JSON.stringify({currentPassword,newPassword,code})}),passwordCode:()=>req<{sent:boolean;email:string;codeTtlMinutes:number}>('/auth/change-password/code/',{method:'POST'}),dashboard:()=>req<Stats>('/admin/dashboard/'),proxies:()=>req<{count:number;results:ProxyRow[]}>('/admin/proxies/?ordering=-updated_at'),locations:()=>req<LocationRow[]>('/admin/locations/'),audit:()=>req<{count:number;results:AuditEvent[]}>('/admin/audit-events/?ordering=-created_at'),proxyAction:(id:string,action:'enable'|'disable')=>req<ProxyRow>(`/admin/proxies/${id}/${action}/`,{method:'POST'}),createProxy:(payload:Record<string,unknown>)=>req<ProxyRow>('/admin/proxies/',{method:'POST',body:JSON.stringify(payload)}),updateProxy:(id:string,payload:Record<string,unknown>)=>req<ProxyRow>(`/admin/proxies/${id}/`,{method:'PATCH',body:JSON.stringify(payload)}),dedicatedWaiting:()=>req<{waiting:Array<{userId:number;email:string;type:string;missing:number}>}>('/admin/dedicated-ips/waiting/'),fillDedicated:()=>req<{waiting:Array<{userId:number;email:string;type:string;missing:number}>}>('/admin/dedicated-ips/waiting/',{method:'POST'})}
 
 // --- billing ------------------------------------------------------------------------------------
 export type Page<T>={count:number;results:T[]}
