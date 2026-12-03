@@ -7,7 +7,7 @@ export interface Stats{proxies:{total:number;available:number;reserved:number;as
 export type ProxyType='DATACENTER'|'ISP'|'RESIDENTIAL'
 export const PROXY_TYPES:Array<{code:ProxyType;name:string}>=[{code:'DATACENTER',name:'Datacenter'},{code:'ISP',name:'ISP'},{code:'RESIDENTIAL',name:'Residential'}]
 export const proxyTypeName=(c:string)=>PROXY_TYPES.find(t=>t.code===c)?.name??c
-export interface ProxyRow{id:string;label:string;provider:string;countryCode:string;countryName:string;proxyType:ProxyType;dedicated:boolean;reservedFor:string|null;host:string;port:number;protocol:string;username:string;hasPassword:boolean;allocationMode:string;maxAssignments:number|null;activeAssignmentCount:number;status:string;healthStatus:string;routingEnabled:boolean;updatedAt:string}
+export interface ProxyRow{id:string;label:string;provider:string;countryCode:string;countryName:string;proxyType:ProxyType;ipMode:'STATIC'|'ROTATING';geoScope:'COUNTRY'|'ANY';dedicated:boolean;reservedFor:string|null;host:string;port:number;protocol:string;username:string;hasPassword:boolean;allocationMode:string;maxAssignments:number|null;activeAssignmentCount:number;status:string;healthStatus:string;routingEnabled:boolean;updatedAt:string}
 export interface LocationRow{countryCode:string;countryName:string;proxies:number;enabled:number;unhealthy:number;activeAssignments:number;providers:string[];proxyTypes:ProxyType[]}
 export interface AuditEvent{id:string;eventType:string;actor:string;resourceType:string;resourceId:string;createdAt:string}
 export interface CurrentUser{email:string;username:string;mustChangePassword:boolean}
