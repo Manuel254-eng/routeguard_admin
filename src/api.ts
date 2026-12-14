@@ -1,42 +1,59 @@
 const BASE=(import.meta.env.VITE_API_BASE_URL||'http://127.0.0.1:8000/api/v1').replace(/\/$/,'')
 const KEY='routeguard.admin.access'
 const REFRESH_KEY='routeguard.admin.refresh',ACTIVITY_KEY='routeguard.admin.activity'
-/** Signed out after this long without mouse / keyboard / scroll activity (the API enforces it too). */
+/** Signed out after this long without mouse / keyboard / scroll activity in any console tab (the API enforces it too). */
 export const IDLE_MS=15*60_000
-const store=(k:string,v:string|null)=>{v?sessionStorage.setItem(k,v):sessionStorage.removeItem(k)}
-/** Tokens live in this tab only (sessionStorage): closing the tab signs out. Clearing the access token clears the refresh token too. */
+// Shared by every console tab (localStorage): the API rotates admin refresh tokens on each renewal, so
+// tabs with their own copies would invalidate each other and sign out. Idle sign-out still applies.
+const store=(k:string,v:string|null)=>{try{v?localStorage.setItem(k,v):localStorage.removeItem(k)}catch{/* storage blocked */}}
+const read=(k:string)=>{try{return localStorage.getItem(k)}catch{return null}}
+for(const k of [KEY,REFRESH_KEY,ACTIVITY_KEY]){try{sessionStorage.removeItem(k)}catch{/* old per-tab copies */}}
+/** Clearing the access token clears the refresh token too (signs out every tab). */
 export const session={
-  get token(){return sessionStorage.getItem(KEY)},
+  get token(){return read(KEY)},
   set token(v:string|null){store(KEY,v);if(!v)store(REFRESH_KEY,null)},
-  get refresh(){return sessionStorage.getItem(REFRESH_KEY)},
+  get refresh(){return read(REFRESH_KEY)},
   set refresh(v:string|null){store(REFRESH_KEY,v)},
 }
 const jwtExp=(t:string|null)=>{try{return t?JSON.parse(atob(t.split('.')[1].replace(/-/g,'+').replace(/_/g,'/'))).exp*1000:0}catch{return 0}}
-export const lastActivity=()=>Number(sessionStorage.getItem(ACTIVITY_KEY)||0)
-export const markActivity=()=>sessionStorage.setItem(ACTIVITY_KEY,String(Date.now()))
+export const lastActivity=()=>Number(read(ACTIVITY_KEY)||0)
+export const markActivity=()=>store(ACTIVITY_KEY,String(Date.now()))
 export const isIdle=()=>Date.now()-lastActivity()>IDLE_MS
 let refreshing:Promise<boolean>|null=null
 /** Swap the refresh token for new tokens (the API rotates admin refresh tokens every time). */
 export function renewSession():Promise<boolean>{
-  if(!session.refresh||isIdle())return Promise.resolve(false)
-  refreshing??=fetch(`${BASE}/auth/refresh/`,{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify({refresh:session.refresh})})
-    .then(async r=>{if(!r.ok)return false;const b=await r.json();session.token=b.access;session.refresh=b.refresh||session.refresh;return true})
-    .catch(()=>false).finally(()=>{refreshing=null})
+  const sent=session.refresh
+  if(!sent||isIdle())return Promise.resolve(false)
+  refreshing??=fetch(`${BASE}/auth/refresh/`,{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify({refresh:sent})})
+    .then(async r=>{
+      if(!r.ok){
+        // Another tab may have renewed at the same moment (its new token replaced ours): that's fine.
+        const now=session.refresh
+        return !!now&&now!==sent&&jwtExp(session.token)>Date.now()
+      }
+      const b=await r.json();session.token=b.access;session.refresh=b.refresh||sent;return true
+    })
+    .catch(()=>jwtExp(session.token)>Date.now()) // network hiccup: keep going while the access token is valid
+    .finally(()=>{refreshing=null})
   return refreshing
 }
-/** Watches activity; renews the session while someone is working, calls onIdle after IDLE_MS without activity. Returns a stop function. */
-export function watchIdle(onIdle:()=>void){
+/** Watches activity; renews the session while someone is working, calls onIdle after IDLE_MS without activity
+ *  (in any console tab) or when another tab signs out. Returns a stop function. */
+export function watchIdle(onIdle:(why:'idle'|'elsewhere')=>void){
   let last=0
   const mark=()=>{const n=Date.now();if(n-last>5000){last=n;markActivity()}}
   const events=['mousemove','mousedown','keydown','scroll','touchstart','visibilitychange']
   events.forEach(e=>window.addEventListener(e,mark,{passive:true}))
+  const onStorage=(e:StorageEvent)=>{if(e.key===KEY&&!e.newValue)onIdle('elsewhere')}
+  window.addEventListener('storage',onStorage)
   if(!lastActivity())markActivity()
   const timer=window.setInterval(()=>{
     if(!session.token)return
-    if(isIdle()){onIdle();return}
-    if(jwtExp(session.token)-Date.now()<4*60_000)void renewSession()
+    if(isIdle()){onIdle('idle');return}
+    // Renew a little before the access token expires; a random offset keeps tabs from renewing together.
+    if(jwtExp(session.token)-Date.now()<(3+Math.random()*2)*60_000)void renewSession()
   },30_000)
-  return()=>{window.clearInterval(timer);events.forEach(e=>window.removeEventListener(e,mark))}
+  return()=>{window.clearInterval(timer);window.removeEventListener('storage',onStorage);events.forEach(e=>window.removeEventListener(e,mark))}
 }
 export class ApiError extends Error{constructor(message:string,readonly status:number){super(message)}}
 async function req<T>(path:string,options:RequestInit={},retried=false):Promise<T>{const headers=new Headers(options.headers);headers.set('Accept','application/json');if(options.body)headers.set('Content-Type','application/json');if(session.token)headers.set('Authorization',`Bearer ${session.token}`);const response=await fetch(`${BASE}${path}`,{...options,headers});if(response.status===401&&!retried&&session.refresh&&!path.startsWith('/auth/login')&&await renewSession())return req<T>(path,options,true);const body=response.status===204?null:await response.json().catch(()=>null);if(!response.ok){const d=body?.error?.details;const field=d&&typeof d==='object'?(Object.values(d).flat().find(x=>typeof x==='string') as string|undefined):undefined;throw new ApiError(field||body?.error?.message||body?.detail||`Request failed (${response.status})`,response.status)}return body as T}

@@ -49,7 +49,7 @@ function syncRoute(){
 function ago(v:string){const m=(Date.now()-new Date(v).getTime())/60000;return m<1?'just now':m<60?`${Math.floor(m)}m ago`:m<1440?`${Math.floor(m/60)}h ago`:new Intl.DateTimeFormat('en',{month:'short',day:'numeric'}).format(new Date(v))}
 watch(()=>route.fullPath,()=>{if(!authenticated.value&&route.path!='/login')void router.replace('/login');else if(authenticated.value&&route.path==='/login')void router.replace('/');else syncRoute()},{immediate:true})
 let stopIdle:(()=>void)|null=null
-function startIdle(){stopIdle?.();stopIdle=watchIdle(()=>logout('You were signed out after 15 minutes of inactivity.'))}
+function startIdle(){stopIdle?.();stopIdle=watchIdle(why=>logout(why==='elsewhere'?'You signed out in another tab.':'You were signed out after 15 minutes of inactivity.'))}
 onMounted(()=>{if(authenticated.value){if(isIdle()&&lastActivity()){logout('You were signed out after 15 minutes of inactivity.');return}startIdle();load()}})
 </script>
 
