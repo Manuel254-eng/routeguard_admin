@@ -2,11 +2,11 @@
 import {computed,onMounted,reactive,ref,watch} from 'vue'
 import {useRoute,useRouter} from 'vue-router'
 import {AlertTriangle,BadgeCheck,Ban,Clock,CreditCard,Hourglass,LoaderCircle,Package,Pencil,Plus,RefreshCw,Trash2,Undo2,UserRound,X} from 'lucide-vue-next'
-import {ApiError,PROXY_TYPES,billingApi,ledgerApi,proxyTypeName,type ProxyType,type CustomerBilling,type Decision,type Gateway,type PaymentRow,type PaymentSettings,type ProviderKeyName,type Plan,type SubscriptionRow,type TopUpPackage,type TopUpRow} from './api'
+import {ApiError,PROXY_TYPES,billingApi,ledgerApi,proxyTypeName,type ProxyType,type CustomerBilling,type Decision,type Gateway,type PaymentRow,type PaymentSettings,type ProviderKeyName,type Plan,type SubscriptionRow,type TopUpPackage,type TopUpRow,type TrialSettings} from './api'
 
 const emit=defineEmits<{unauthorized:[]}>()
-type Tab='queue'|'subscriptions'|'topups'|'payments'|'catalogue'|'providers'
-const tabs:Array<{id:Tab;label:string}>=[{id:'queue',label:'Activation queue'},{id:'subscriptions',label:'Subscriptions'},{id:'topups',label:'Top-ups'},{id:'payments',label:'Payments'},{id:'catalogue',label:'Plans & packages'},{id:'providers',label:'Payment providers'}]
+type Tab='queue'|'subscriptions'|'topups'|'payments'|'catalogue'|'trial'|'providers'
+const tabs:Array<{id:Tab;label:string}>=[{id:'queue',label:'Activation queue'},{id:'subscriptions',label:'Subscriptions'},{id:'topups',label:'Top-ups'},{id:'payments',label:'Payments'},{id:'catalogue',label:'Plans & packages'},{id:'trial',label:'Free trial'},{id:'providers',label:'Payment providers'}]
 const route=useRoute(),router=useRouter()
 const tab=computed<Tab>(()=>tabs.some(t=>t.id===route.query.tab)?route.query.tab as Tab:'queue')
 const setTab=(id:Tab)=>void router.replace({query:{...route.query,tab:id,status:undefined,page:undefined}})
@@ -42,12 +42,22 @@ async function loadTab(){
   else if(tab.value==='topups'){const r=await billingApi.topups({status:s,page:p});topups.value=r.results;listCount.value=r.count}
   else if(tab.value==='payments'){const r=await billingApi.payments(s==='review'?{needs_review:true,page:p}:{status:s,page:p});payments.value=r.results;listCount.value=r.count}
   else if(tab.value==='catalogue'){const [a,b]=await Promise.all([billingApi.plans(),billingApi.packages()]);plans.value=a.results;packages.value=b.results}
+  else if(tab.value==='trial')setTrial(await billingApi.trial())
   else if(tab.value==='providers'){providers.value=await billingApi.paymentSettings();Object.assign(providerForm,{mpesaGateway:providers.value.mpesaGateway,cardGateway:providers.value.cardGateway})}
 }
 async function reload(){loading.value=true;error.value='';try{await Promise.all([loadSummary(),loadTab()])}catch(e){fail(e)}finally{loading.value=false}}
 watch(()=>[tab.value,statusFilter.value,page.value],()=>{loading.value=true;loadTab().catch(fail).finally(()=>loading.value=false)})
 onMounted(reload)
 defineExpose({reload})
+
+// --- free trial ---
+const trial=ref<TrialSettings|null>(null),trialForm=reactive({enabled:false,days:3,hours:2,residentialMb:100,maxPerIpPerDay:3})
+function setTrial(t:TrialSettings){trial.value=t;Object.assign(trialForm,{enabled:t.enabled,days:t.days,hours:t.dailyMinutes/60,residentialMb:t.residentialMb,maxPerIpPerDay:t.maxPerIpPerDay})}
+async function saveTrial(){
+  busy.value='trial';error.value=''
+  try{setTrial(await billingApi.saveTrial({enabled:trialForm.enabled,days:trialForm.days,dailyMinutes:Math.round(trialForm.hours*60),residentialMb:trialForm.residentialMb,maxPerIpPerDay:trialForm.maxPerIpPerDay}));notice.value=trialForm.enabled?'Saved. New customers are offered this trial; trials already running keep their terms.':'Saved. No new trials can be started; trials already running continue.'}
+  catch(e){fail(e)}finally{busy.value=null}
+}
 
 // --- payment providers ---
 const providers=ref<PaymentSettings|null>(null),providerForm=reactive<{mpesaGateway:Gateway;cardGateway:Gateway}>({mpesaGateway:'paystack',cardGateway:'paystack'})
@@ -209,6 +219,25 @@ async function remove(kind:'plan'|'package',item:Plan|TopUpPackage){
   </template>
 
   <!-- Lists -->
+  <!-- Free trial -->
+  <template v-else-if="tab==='trial'">
+    <p class="hint">New customers start the trial themselves in the extension, without paying. Each person gets one: repeats are refused by account, email inbox, device and browser. Buying a plan ends the trial and starts the plan at once.</p>
+    <section v-if="trial" class="metrics">
+      <article><span><Hourglass/></span><p>Trials started<strong>{{trial.stats.started}}</strong><small>all time</small></p></article>
+      <article><span><Clock/></span><p>Running now<strong>{{trial.stats.active}}</strong><small>not yet ended</small></p></article>
+      <article><span><BadgeCheck/></span><p>Bought a plan<strong>{{trial.stats.converted}}</strong><small>{{trial.stats.started?Math.round(trial.stats.converted/trial.stats.started*100):0}}% of trial users</small></p></article>
+      <article><span><Ban/></span><p>Refused<strong>{{trial.stats.refusedLast30Days}}</strong><small>attempts in the last 30 days</small></p></article>
+    </section>
+    <form v-if="trial" class="panel trial-form" @submit.prevent="saveTrial">
+      <label class="check"><input v-model="trialForm.enabled" type="checkbox">Offer a free trial to new customers</label>
+      <label>Length (days)<input v-model.number="trialForm.days" type="number" min="1" max="30" required></label>
+      <label>Hours per day<input v-model.number="trialForm.hours" type="number" min="0.25" max="24" step="0.25" required></label>
+      <label>Residential data (MB)<input v-model.number="trialForm.residentialMb" type="number" min="0" max="10240" required><small>For the whole trial. 0 leaves Residential out.</small></label>
+      <label>Trials per network per day<input v-model.number="trialForm.maxPerIpPerDay" type="number" min="1" max="1000" required><small>Offices and mobile networks share an address, so avoid 1.</small></label>
+      <footer class="editor-actions"><small v-if="trial.updatedBy">Last changed by {{trial.updatedBy}} · {{dateTime(trial.updatedAt)}}</small><button class="primary" :disabled="busy==='trial'"><LoaderCircle v-if="busy==='trial'" class="spin" :size="15"/>Save</button></footer>
+    </form>
+  </template>
+
   <!-- Payment providers -->
   <template v-else-if="tab==='providers'">
     <p class="hint">Choose who charges each payment method. The change applies to payments started from now on; payments already in progress finish with the provider they started with.</p>
