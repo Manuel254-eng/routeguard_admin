@@ -43,7 +43,7 @@ async function loadTab(){
   else if(tab.value==='payments'){const r=await billingApi.payments(s==='review'?{needs_review:true,page:p}:{status:s,page:p});payments.value=r.results;listCount.value=r.count}
   else if(tab.value==='catalogue'){const [a,b]=await Promise.all([billingApi.plans(),billingApi.packages()]);plans.value=a.results;packages.value=b.results}
   else if(tab.value==='trial'){const [t,l]=await Promise.all([billingApi.trial(),api.locations()]);trialLocations.value=l.filter(x=>x.proxies>0);setTrial(t)}
-  else if(tab.value==='providers'){providers.value=await billingApi.paymentSettings();Object.assign(providerForm,{mpesaGateway:providers.value.mpesaGateway,cardGateway:providers.value.cardGateway})}
+  else if(tab.value==='providers'){providers.value=await billingApi.paymentSettings();Object.assign(providerForm,{mpesaGateway:providers.value.mpesaGateway,cardGateway:providers.value.cardGateway,mpesaEnabled:providers.value.mpesaEnabled,cardEnabled:providers.value.cardEnabled})}
 }
 async function reload(){loading.value=true;error.value='';try{await Promise.all([loadSummary(),loadTab()])}catch(e){fail(e)}finally{loading.value=false}}
 watch(()=>[tab.value,statusFilter.value,page.value],()=>{loading.value=true;loadTab().catch(fail).finally(()=>loading.value=false)})
@@ -64,11 +64,11 @@ async function saveTrial(){
 }
 
 // --- payment providers ---
-const providers=ref<PaymentSettings|null>(null),providerForm=reactive<{mpesaGateway:Gateway;cardGateway:Gateway}>({mpesaGateway:'paystack',cardGateway:'paystack'})
+const providers=ref<PaymentSettings|null>(null),providerForm=reactive<{mpesaGateway:Gateway;cardGateway:Gateway;mpesaEnabled:boolean;cardEnabled:boolean}>({mpesaGateway:'paystack',cardGateway:'paystack',mpesaEnabled:true,cardEnabled:true})
 const gatewayIds:Gateway[]=['paystack','intasend']
 const gatewayName=(g:string)=>g==='intasend'?'IntaSend':'Paystack'
-const providerMethods:Array<{key:'mpesaGateway'|'cardGateway';label:string;hint:string}>=[{key:'mpesaGateway',label:'M-Pesa',hint:'Who sends the M-Pesa prompt to the customer\'s phone.'},{key:'cardGateway',label:'Card',hint:'Whose secure card page the customer pays on.'}]
-const providersChanged=computed(()=>!!providers.value&&(providerForm.mpesaGateway!==providers.value.mpesaGateway||providerForm.cardGateway!==providers.value.cardGateway))
+const providerMethods:Array<{key:'mpesaGateway'|'cardGateway';on:'mpesaEnabled'|'cardEnabled';label:string;hint:string}>=[{key:'mpesaGateway',on:'mpesaEnabled',label:'M-Pesa',hint:'Who sends the M-Pesa prompt to the customer\'s phone.'},{key:'cardGateway',on:'cardEnabled',label:'Card',hint:'Whose secure card page the customer pays on.'}]
+const providersChanged=computed(()=>!!providers.value&&(providerForm.mpesaGateway!==providers.value.mpesaGateway||providerForm.cardGateway!==providers.value.cardGateway||providerForm.mpesaEnabled!==providers.value.mpesaEnabled||providerForm.cardEnabled!==providers.value.cardEnabled))
 const apiOrigin=computed(()=>{try{return new URL(import.meta.env.VITE_API_BASE_URL||'http://127.0.0.1:8000').origin}catch{return location.origin}})
 // --- provider keys (write-only: the API returns only whether each is set and its last 4 characters) ---
 const keyFields:Array<{name:ProviderKeyName;field:'paystackSecretKey'|'intasendApiToken'|'intasendPublishableKey'|'intasendWebhookChallenge';gateway:Gateway;placeholder:string}>=[
@@ -94,7 +94,7 @@ async function clearKey(f:typeof keyFields[number]){
 
 async function saveProviders(){
   busy.value='providers';error.value=''
-  try{providers.value=await billingApi.savePaymentSettings({...providerForm});notice.value=`Saved. New M-Pesa payments use ${gatewayName(providers.value.mpesaGateway)}, new card payments use ${gatewayName(providers.value.cardGateway)}.`}
+  try{providers.value=await billingApi.savePaymentSettings({...providerForm});notice.value=`Saved. M-Pesa: ${providers.value.mpesaEnabled?gatewayName(providers.value.mpesaGateway):'off'}. Card: ${providers.value.cardEnabled?gatewayName(providers.value.cardGateway):'off'}.`}
   catch(e){fail(e)}finally{busy.value=null}
 }
 
@@ -253,15 +253,16 @@ async function remove(kind:'plan'|'package',item:Plan|TopUpPackage){
 
   <!-- Payment providers -->
   <template v-else-if="tab==='providers'">
-    <p class="hint">Choose who charges each payment method. The change applies to payments started from now on; payments already in progress finish with the provider they started with.</p>
+    <p class="hint">Switch payment methods on or off, and choose who charges each one. Customers only see methods that are on. The change applies to payments started from now on; payments already in progress finish with the provider they started with.</p>
     <section v-if="providers" class="panel providers">
-      <div v-for="m in providerMethods" :key="m.key" class="provider-row">
-        <p><strong>{{m.label}}</strong><small>{{m.hint}}</small></p>
+      <div v-for="m in providerMethods" :key="m.key" class="provider-row" :class="{off:!providerForm[m.on]}">
+        <label class="method-switch"><input v-model="providerForm[m.on]" type="checkbox"><span>{{providerForm[m.on]?'On':'Off'}}</span></label>
+        <p><strong>{{m.label}}</strong><small>{{providerForm[m.on]?m.hint:'Not shown to customers.'}}</small></p>
         <div class="seg">
           <button v-for="g in gatewayIds" :key="g" type="button" :class="{active:providerForm[m.key]===g}" :disabled="!providers.gateways[g].configured&&providers[m.key]!==g" :title="providers.gateways[g].configured?'':'Not set up on the server yet'" @click="providerForm[m.key]=g">{{providers.gateways[g].name}}</button>
         </div>
       </div>
-      <footer class="editor-actions"><small v-if="providers.updatedBy">Last changed by {{providers.updatedBy}} · {{dateTime(providers.updatedAt)}}</small><button class="primary" :disabled="!providersChanged||busy==='providers'" @click="saveProviders"><LoaderCircle v-if="busy==='providers'" class="spin" :size="15"/>Save</button></footer>
+      <footer class="editor-actions"><small v-if="!providerForm.mpesaEnabled&&!providerForm.cardEnabled" class="flag">Keep at least one method on, or customers can't pay.</small><small v-else-if="providers.updatedBy">Last changed by {{providers.updatedBy}} · {{dateTime(providers.updatedAt)}}</small><button class="primary" :disabled="!providersChanged||busy==='providers'||!(providerForm.mpesaEnabled||providerForm.cardEnabled)" @click="saveProviders"><LoaderCircle v-if="busy==='providers'" class="spin" :size="15"/>Save</button></footer>
     </section>
     <section v-if="providers" class="panel provider-keys">
       <div class="panel-head"><p><strong>Provider keys</strong><small>Stored encrypted and never shown again; only the last 4 characters are displayed. Leave a field empty to keep the current key.</small></p></div>

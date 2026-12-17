@@ -86,7 +86,7 @@ export type Gateway='paystack'|'intasend'
 export interface GatewayStatus{name:string;configured:boolean;testMode:boolean;webhookPath:string}
 export interface ProviderKeyStatus{label:string;set:boolean;source:'database'|'environment'|null;hint:string}
 export type ProviderKeyName='paystack_secret_key'|'intasend_api_token'|'intasend_publishable_key'|'intasend_webhook_challenge'
-export interface PaymentSettings{mpesaGateway:Gateway;cardGateway:Gateway;gateways:Record<Gateway,GatewayStatus>;keys?:Record<ProviderKeyName,ProviderKeyStatus>;updatedAt:string;updatedBy:string|null}
+export interface PaymentSettings{mpesaGateway:Gateway;cardGateway:Gateway;mpesaEnabled:boolean;cardEnabled:boolean;gateways:Record<Gateway,GatewayStatus>;keys?:Record<ProviderKeyName,ProviderKeyStatus>;updatedAt:string;updatedBy:string|null}
 const qs=(params:Record<string,string|number|boolean|undefined>)=>{const q=new URLSearchParams();for(const [k,v] of Object.entries(params))if(v!==undefined&&v!=='')q.set(k,String(v));const s=q.toString();return s?`?${s}`:''}
 const post=<T>(path:string,body:unknown={})=>req<T>(path,{method:'POST',body:JSON.stringify(body)})
 export const billingApi={
@@ -106,7 +106,7 @@ export const billingApi={
   trial:()=>req<TrialSettings>('/admin/billing/trial/'),
   saveTrial:(body:Partial<Pick<TrialSettings,'enabled'|'days'|'dailyMinutes'|'residentialMb'|'countries'|'maxPerIpPerDay'>>)=>req<TrialSettings>('/admin/billing/trial/',{method:'PUT',body:JSON.stringify(body)}),
   paymentSettings:()=>req<PaymentSettings>('/admin/billing/payment-settings/'),
-  savePaymentSettings:(body:{mpesaGateway?:Gateway;cardGateway?:Gateway;paystackSecretKey?:string;intasendApiToken?:string;intasendPublishableKey?:string;intasendWebhookChallenge?:string})=>req<PaymentSettings>('/admin/billing/payment-settings/',{method:'PUT',body:JSON.stringify(body)}),
+  savePaymentSettings:(body:{mpesaGateway?:Gateway;cardGateway?:Gateway;mpesaEnabled?:boolean;cardEnabled?:boolean;paystackSecretKey?:string;intasendApiToken?:string;intasendPublishableKey?:string;intasendWebhookChallenge?:string})=>req<PaymentSettings>('/admin/billing/payment-settings/',{method:'PUT',body:JSON.stringify(body)}),
 }
 
 // --- users & activity ---------------------------------------------------------------------------
