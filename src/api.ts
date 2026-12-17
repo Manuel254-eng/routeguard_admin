@@ -81,7 +81,7 @@ export interface PaymentRow{id:string;reference:string;userId:number;userEmail:s
 interface SubSummary{id:string;planCode:string;planName:string;startsAt:string;expiresAt:string;dailyAllowanceSeconds:number;maxDevices:number}
 export interface CustomerBilling{status:{subscription:SubSummary|null;upcomingSubscription:SubSummary|null;today:{allowanceSeconds:number;usedSeconds:number;remainingSeconds:number};purchasedSeconds:number;totalRemainingSeconds:number;canConnect:boolean;reason:string|null;nextResetAt:string;pending:Array<{kind:string;id:string;code:string;name:string;priceCents:number;currency:string;requestedAt:string}>};dailyUsage:Array<{date:string;allowanceSecondsUsed:number;purchasedSecondsUsed:number}>}
 export type Decision={paymentReference?:string;note?:string}
-export interface TrialSettings{enabled:boolean;days:number;dailyMinutes:number;residentialMb:number;maxPerIpPerDay:number;stats:{started:number;active:number;converted:number;refusedLast30Days:number};updatedAt:string;updatedBy:string|null}
+export interface TrialSettings{enabled:boolean;days:number;dailyMinutes:number;residentialMb:number;countries:string[];maxPerIpPerDay:number;stats:{started:number;active:number;converted:number;refusedLast30Days:number};updatedAt:string;updatedBy:string|null}
 export type Gateway='paystack'|'intasend'
 export interface GatewayStatus{name:string;configured:boolean;testMode:boolean;webhookPath:string}
 export interface ProviderKeyStatus{label:string;set:boolean;source:'database'|'environment'|null;hint:string}
@@ -104,7 +104,7 @@ export const billingApi={
   customer:(userId:number)=>req<CustomerBilling>(`/admin/billing/users/${userId}/`),
   adjustTime:(userId:number,minutes:number,note:string)=>post<CustomerBilling['status']>(`/admin/billing/users/${userId}/`,{minutes,note}),
   trial:()=>req<TrialSettings>('/admin/billing/trial/'),
-  saveTrial:(body:Partial<Pick<TrialSettings,'enabled'|'days'|'dailyMinutes'|'residentialMb'|'maxPerIpPerDay'>>)=>req<TrialSettings>('/admin/billing/trial/',{method:'PUT',body:JSON.stringify(body)}),
+  saveTrial:(body:Partial<Pick<TrialSettings,'enabled'|'days'|'dailyMinutes'|'residentialMb'|'countries'|'maxPerIpPerDay'>>)=>req<TrialSettings>('/admin/billing/trial/',{method:'PUT',body:JSON.stringify(body)}),
   paymentSettings:()=>req<PaymentSettings>('/admin/billing/payment-settings/'),
   savePaymentSettings:(body:{mpesaGateway?:Gateway;cardGateway?:Gateway;paystackSecretKey?:string;intasendApiToken?:string;intasendPublishableKey?:string;intasendWebhookChallenge?:string})=>req<PaymentSettings>('/admin/billing/payment-settings/',{method:'PUT',body:JSON.stringify(body)}),
 }

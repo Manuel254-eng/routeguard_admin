@@ -2,7 +2,7 @@
 import {computed,onMounted,reactive,ref,watch} from 'vue'
 import {useRoute,useRouter} from 'vue-router'
 import {AlertTriangle,BadgeCheck,Ban,Clock,CreditCard,Hourglass,LoaderCircle,Package,Pencil,Plus,RefreshCw,Trash2,Undo2,UserRound,X} from 'lucide-vue-next'
-import {ApiError,PROXY_TYPES,billingApi,ledgerApi,proxyTypeName,type ProxyType,type CustomerBilling,type Decision,type Gateway,type PaymentRow,type PaymentSettings,type ProviderKeyName,type Plan,type SubscriptionRow,type TopUpPackage,type TopUpRow,type TrialSettings} from './api'
+import {api,ApiError,PROXY_TYPES,billingApi,ledgerApi,proxyTypeName,type ProxyType,type CustomerBilling,type Decision,type Gateway,type LocationRow,type PaymentRow,type PaymentSettings,type ProviderKeyName,type Plan,type SubscriptionRow,type TopUpPackage,type TopUpRow,type TrialSettings} from './api'
 
 const emit=defineEmits<{unauthorized:[]}>()
 type Tab='queue'|'subscriptions'|'topups'|'payments'|'catalogue'|'trial'|'providers'
@@ -42,7 +42,7 @@ async function loadTab(){
   else if(tab.value==='topups'){const r=await billingApi.topups({status:s,page:p});topups.value=r.results;listCount.value=r.count}
   else if(tab.value==='payments'){const r=await billingApi.payments(s==='review'?{needs_review:true,page:p}:{status:s,page:p});payments.value=r.results;listCount.value=r.count}
   else if(tab.value==='catalogue'){const [a,b]=await Promise.all([billingApi.plans(),billingApi.packages()]);plans.value=a.results;packages.value=b.results}
-  else if(tab.value==='trial')setTrial(await billingApi.trial())
+  else if(tab.value==='trial'){const [t,l]=await Promise.all([billingApi.trial(),api.locations()]);trialLocations.value=l.filter(x=>x.proxies>0);setTrial(t)}
   else if(tab.value==='providers'){providers.value=await billingApi.paymentSettings();Object.assign(providerForm,{mpesaGateway:providers.value.mpesaGateway,cardGateway:providers.value.cardGateway})}
 }
 async function reload(){loading.value=true;error.value='';try{await Promise.all([loadSummary(),loadTab()])}catch(e){fail(e)}finally{loading.value=false}}
@@ -51,11 +51,15 @@ onMounted(reload)
 defineExpose({reload})
 
 // --- free trial ---
-const trial=ref<TrialSettings|null>(null),trialForm=reactive({enabled:false,days:3,hours:2,residentialMb:100,maxPerIpPerDay:3})
-function setTrial(t:TrialSettings){trial.value=t;Object.assign(trialForm,{enabled:t.enabled,days:t.days,hours:t.dailyMinutes/60,residentialMb:t.residentialMb,maxPerIpPerDay:t.maxPerIpPerDay})}
+const trial=ref<TrialSettings|null>(null),trialForm=reactive({enabled:false,days:3,hours:2,residentialMb:100,maxPerIpPerDay:3,limit:false,countries:[] as string[]})
+const trialLocations=ref<LocationRow[]>([])
+/** Locations with proxies, plus any chosen earlier that no longer have one. */
+const trialChoices=computed(()=>[...trialLocations.value.map(l=>({code:l.countryCode,name:l.countryName||l.countryCode})),...trialForm.countries.filter(c=>!trialLocations.value.some(l=>l.countryCode===c)).map(c=>({code:c,name:`${c} (no proxy)`}))].sort((a,b)=>a.name.localeCompare(b.name)))
+const toggleTrialCountry=(c:string)=>{trialForm.countries=trialForm.countries.includes(c)?trialForm.countries.filter(x=>x!==c):[...trialForm.countries,c]}
+function setTrial(t:TrialSettings){trial.value=t;Object.assign(trialForm,{enabled:t.enabled,days:t.days,hours:t.dailyMinutes/60,residentialMb:t.residentialMb,maxPerIpPerDay:t.maxPerIpPerDay,limit:t.countries.length>0,countries:[...t.countries]})}
 async function saveTrial(){
   busy.value='trial';error.value=''
-  try{setTrial(await billingApi.saveTrial({enabled:trialForm.enabled,days:trialForm.days,dailyMinutes:Math.round(trialForm.hours*60),residentialMb:trialForm.residentialMb,maxPerIpPerDay:trialForm.maxPerIpPerDay}));notice.value=trialForm.enabled?'Saved. New customers are offered this trial; trials already running keep their terms.':'Saved. No new trials can be started; trials already running continue.'}
+  try{setTrial(await billingApi.saveTrial({enabled:trialForm.enabled,days:trialForm.days,dailyMinutes:Math.round(trialForm.hours*60),residentialMb:trialForm.residentialMb,countries:trialForm.limit?trialForm.countries:[],maxPerIpPerDay:trialForm.maxPerIpPerDay}));notice.value=trialForm.enabled?'Saved. New customers are offered this trial; trials already running keep their days, hours and data; location changes apply to them too.':'Saved. No new trials can be started; trials already running continue.'}
   catch(e){fail(e)}finally{busy.value=null}
 }
 
@@ -234,7 +238,16 @@ async function remove(kind:'plan'|'package',item:Plan|TopUpPackage){
       <label>Hours per day<input v-model.number="trialForm.hours" type="number" min="0.25" max="24" step="0.25" required></label>
       <label>Residential data (MB)<input v-model.number="trialForm.residentialMb" type="number" min="0" max="10240" required><small>For the whole trial. 0 leaves Residential out.</small></label>
       <label>Trials per network per day<input v-model.number="trialForm.maxPerIpPerDay" type="number" min="1" max="1000" required><small>Offices and mobile networks share an address, so avoid 1.</small></label>
-      <footer class="editor-actions"><small v-if="trial.updatedBy">Last changed by {{trial.updatedBy}} · {{dateTime(trial.updatedAt)}}</small><button class="primary" :disabled="busy==='trial'"><LoaderCircle v-if="busy==='trial'" class="spin" :size="15"/>Save</button></footer>
+      <fieldset class="trial-countries"><legend>Locations during the trial</legend>
+        <label class="check"><input v-model="trialForm.limit" type="radio" :value="false">Every location that has a proxy</label>
+        <label class="check"><input v-model="trialForm.limit" type="radio" :value="true">Only the ones I choose</label>
+        <template v-if="trialForm.limit">
+          <div class="trial-chips"><button v-for="c in trialChoices" :key="c.code" type="button" :aria-pressed="trialForm.countries.includes(c.code)" :class="{on:trialForm.countries.includes(c.code)}" @click="toggleTrialCountry(c.code)">{{c.name}}</button><small v-if="!trialChoices.length">No location has a proxy yet.</small></div>
+          <small v-if="!trialForm.countries.length" class="flag">Choose at least one location.</small>
+        </template>
+        <small>The rest are shown greyed out as “Unavailable during trial”. Planned locations are never included.</small>
+      </fieldset>
+      <footer class="editor-actions"><small v-if="trial.updatedBy">Last changed by {{trial.updatedBy}} · {{dateTime(trial.updatedAt)}}</small><button class="primary" :disabled="busy==='trial'||(trialForm.limit&&!trialForm.countries.length)"><LoaderCircle v-if="busy==='trial'" class="spin" :size="15"/>Save</button></footer>
     </form>
   </template>
 
